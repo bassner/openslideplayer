@@ -62,7 +62,9 @@ The keys work no matter which OSP window is in front:
 
 Presentation clickers work out of the box: they send the keys above (PageDown/PageUp, B or ., F5 and Esc for start/stop).
 
-During a show the slides window has a black background, keeps 16:9, hides the cursor after 2 seconds, and the display does not go to sleep. open-slide's editor shortcuts (agent panel **A**, comments **C**, …) cannot fire during a show.
+During a show the slides window has a black background, keeps 16:9, hides the cursor after 2 seconds, and the display does not go to sleep. Only the slides window plays sound; the presenter view and the deck window stay silent.
+
+Keys the deck itself uses (for example **V** for a backup video) work from every window: OSP sends letter keys pressed in the presenter view or the deck window to the slides. open-slide's editor keys (**C** comments, **E** edit, **I** inspector, **A** agent) do nothing during a show, so a stray key cannot switch the slides into the editor. A deck cannot use C, E or I as its own keys during a show.
 
 When the show ends, the deck window shows the page you stopped on.
 
@@ -79,6 +81,9 @@ An open-slide workspace can hold several presentations (`slides/<name>/`).
 
 - Edits made in the app (visual editor, notes, comments) are saved in OSP's copy of the deck, not in your original zip or folder. **File → Show Prepared Decks in Finder** shows that copy.
 - Decks that import extra packages need the internet the first time they are opened.
+- During a show, keys always go to the slides, also when a slide embeds another page (a live demo, a video player). Typing into a text field inside such an embedded page does not work during a show.
+- Things a slide loads from the internet while it runs (web fonts, images, videos, embeds, APIs) need the internet during the talk, just like in a browser.
+- A deck that shows a live demo from another computer on your network (for example `http://10.20.0.5:8080`) needs macOS's **Local Network** permission. OSP asks for it when such a deck opens, so the question comes before the talk, not on stage. Answer **Allow**. You can change it later in System Settings → Privacy & Security → Local Network.
 - Decks made with bun are installed with npm (bun is not bundled).
 - A deck that asks for a different open-slide version than OSP ships (2.6.0) installs and runs its own version. That needs the internet the first time.
 - If OSP is force-quit during a package install, that install can keep running until it finishes.

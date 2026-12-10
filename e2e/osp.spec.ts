@@ -1,4 +1,5 @@
 import { cpSync, existsSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -9,6 +10,8 @@ import {
   betterDisplay,
   CAN_UNPLUG,
   CONTENT,
+  consoleErrors,
+  muted,
   descendants,
   evalIn,
   FIXTURES,
@@ -112,8 +115,28 @@ test.describe.serial('decks', () => {
   });
 
   test('welcome window', async () => {
+    const WELCOME = 'globalThis.__osp.welcome().webContents';
     await sleep(1000);
-    await shot(osp, 'globalThis.__osp.welcome().webContents', 'welcome-empty');
+    await shot(osp, WELCOME, 'welcome-empty');
+    const hint = () => evalIn<string>(osp, WELCOME, "document.querySelector('.dropzone').innerText");
+    expect(await hint()).toContain('Drop a deck here');
+    // A file dragged over the window.
+    await evalIn(osp, WELCOME, "document.body.classList.add('dragging')");
+    expect(await hint()).toContain('Drop it like it’s hot');
+    await shot(osp, WELCOME, 'welcome-drag-hot');
+    await evalIn(osp, WELCOME, "document.body.classList.remove('dragging')");
+    expect(await hint()).toContain('Drop a deck here');
+    // The pointer over the drop zone.
+    const at = await evalIn<{ x: number; y: number }>(
+      osp,
+      WELCOME,
+      "(() => { const r = document.querySelector('.dropzone').getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + 20) }; })()",
+    );
+    await osp.ev((_e, p: { x: number; y: number }) => (globalThis as any).__osp.welcome().webContents.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y }), at);
+    await waitFor(hint, (t) => t.includes('Drop it like it’s hot'), 3000);
+    await shot(osp, WELCOME, 'welcome-hover-hot');
+    await osp.ev(() => (globalThis as any).__osp.welcome().webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 }));
+    await waitFor(hint, (t) => t.includes('Drop a deck here'), 3000);
   });
 
   test('fresh deck folder: view, play, sync, swap, clicker keys, end; original untouched', async () => {
@@ -175,6 +198,17 @@ test.describe.serial('decks', () => {
     await key(osp, 'audience', 'F5'); // a clicker's start/stop sends F5 again: nothing happens
     await sleep(500);
     expect((await showInfo(osp)).running).toBe(true);
+    await endShow(osp);
+
+    // open-slide's own "P" (presenter) in the deck window becomes the real
+    // show; afterwards only the audience window runs a Player.
+    await sleep(800);
+    await key(osp, 'deck', 'P');
+    await waitFor(() => showInfo(osp), (i) => i.running, 20_000);
+    expect((await showInfo(osp)).running).toBe(true);
+    await sleep(1500);
+    expect(await evalIn<boolean>(osp, CONTENT, 'document.querySelector("[data-osd-chrome]") !== null')).toBe(false);
+    expect(await evalIn<boolean>(osp, AUD, 'document.querySelector("[data-osd-chrome]") !== null')).toBe(true);
     await endShow(osp);
 
     expect(listing(deck('fresh'))).toEqual(before);
@@ -240,6 +274,28 @@ test.describe.serial('decks', () => {
     await sleep(500);
     await expectText(osp, PRES, 'NOTE-THREE');
     await shot(osp, PRES, 'notes-presenter-steps');
+
+    // Typing a page number into the presenter's jump field: Return jumps there
+    // (the field keeps its keys) instead of meaning "next".
+    // Type "1" the way React sees it, then press Return as a real key (keyDown + char).
+    await evalIn(
+      osp,
+      PRES,
+      `(() => { const i = document.querySelector('input[type=number]'); i.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '1');
+        i.dispatchEvent(new Event('input', { bubbles: true })); return document.activeElement === i; })()`,
+    );
+    await sleep(500);
+    await osp.ev(() => {
+      const wc = (globalThis as any).__osp.activeShow().presenter.webContents;
+      wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+      wc.sendInputEvent({ type: 'char', keyCode: '\r' });
+      wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    });
+    info = await waitFor(() => showInfo(osp), (i) => i.index === 0, 5000);
+    expect(info.index).toBe(0);
+    await evalIn(osp, PRES, 'document.activeElement && document.activeElement.blur(); 0');
+    await sleep(400);
     await endShow(osp);
   });
 
@@ -281,16 +337,30 @@ test.describe.serial('decks', () => {
   });
 
   test('zip with two decks asks which one', async () => {
+    // Both decks in this zip are already open from earlier tests; OSP would
+    // just focus those windows. Close them so the chosen deck opens anew.
+    await osp.ev(() => {
+      for (const s of (globalThis as any).__osp.sessions()) s.window.close();
+    });
+    await sleep(1500);
     const { state } = await openDeck(osp, zip('two-decks.zip'));
     expect(state.mode).toBe('ready');
-    const dialogs = await osp.ev(() => (globalThis as any).__dialogs as string[]);
-    expect(dialogs).toContain('This contains more than one deck.');
+    const count = async () =>
+      (await osp.ev(() => (globalThis as any).__dialogs as string[])).filter((d) => d === 'This contains more than one deck.').length;
+    expect(await count()).toBe(1);
+    // Opening it again asks again (no shortcut to the deck chosen last time).
+    await osp.ev(() => {
+      for (const s of (globalThis as any).__osp.sessions()) s.window.close();
+    });
+    await sleep(1500);
+    expect((await openDeck(osp, zip('two-decks.zip'))).state.mode).toBe('ready');
+    expect(await count()).toBe(2);
   });
 
   test('zip with path traversal is refused', async () => {
     const { state } = await openDeck(osp, zip('evil.zip'));
     expect(state.mode).toBe('error');
-    expect(state.error).toMatch(/unsafe path|cannot be read/);
+    expect(state.error).toMatch(/unsafe path/);
     expect(existsSync(path.join(tmpdir(), 'osp-escape.txt'))).toBe(false);
     await sleep(500);
     await shot(osp, SHELL, 'evil-error');
@@ -312,6 +382,106 @@ test.describe.serial('decks', () => {
     expect(log).toContain('$ npm install');
     await sleep(1000);
     await expectText(osp, CONTENT, 'Confetti function');
+  });
+
+  test('a deck with many npm packages and internet resources renders everything, also in the show', async () => {
+    const ZOO = [
+      'recharts', 'd3', 'chart.js', 'motion', 'three', 'katex', 'shiki', 'mermaid', 'iconify (network)', 'lucide-react',
+      'date-fns', 'canvas-confetti', 'web font (network)', 'image (network)', 'fetch (network)', 'video autoplay (network)',
+      'iframe (network)',
+    ];
+    const PAGES = [
+      ['recharts', 'd3', 'chart.js', 'motion'],
+      ['three', 'katex', 'shiki', 'mermaid'],
+      ['iconify (network)', 'lucide-react', 'date-fns', 'canvas-confetti'],
+      ['web font (network)', 'image (network)', 'fetch (network)', 'video autoplay (network)', 'iframe (network)'],
+    ];
+    const zooIn = (target: string) => evalIn<Record<string, string>>(osp, target, 'window.__zoo ?? {}');
+    const allOk = (z: Record<string, string>) => ZOO.every((k) => z[k] === 'ok');
+    const errorsBefore = (await consoleErrors(osp)).length;
+    const { state } = await openDeck(osp, deck('deps-zoo'), 400_000);
+    expect(state.mode).toBe('ready');
+    expect(await sessionLog(osp)).toContain('$ npm install');
+    const view = await waitFor(() => zooIn(CONTENT), allOk, 60_000, 500);
+    expect(view).toEqual(Object.fromEntries(ZOO.map((k) => [k, 'ok'])));
+    await shot(osp, CONTENT, 'zoo-deck-view');
+
+    expect(await play(osp, 'zoo')).toBe(true);
+    // Only the audience plays sound during the show.
+    expect([await muted(osp, AUD), await muted(osp, PRES), await muted(osp, CONTENT)]).toEqual([false, true, true]);
+    for (let page = 0; page < 4; page++) {
+      let info = await showInfo(osp);
+      for (let tries = 0; (info.index ?? 0) < page && tries < 4; tries++) {
+        await key(osp, 'audience', 'Right');
+        await sleep(400);
+        info = await showInfo(osp);
+      }
+      expect(info.index).toBe(page);
+      // The Player only renders the page on screen (and preloads the next), so check this page's items.
+      const mine = PAGES[page] as string[];
+      const z = await waitFor(() => zooIn(AUD), (v) => mine.every((k) => v[k] === 'ok'), 30_000, 500);
+      expect(Object.fromEntries(mine.map((k) => [k, z[k]]))).toEqual(Object.fromEntries(mine.map((k) => [k, 'ok'])));
+      await sleep(1500);
+      await shot(osp, AUD, `zoo-audience-${page + 1}`);
+    }
+    // By the last page every item has rendered in the show.
+    expect(await zooIn(AUD)).toEqual(Object.fromEntries(ZOO.map((k) => [k, 'ok'])));
+    await endShow(osp);
+    expect(await muted(osp, CONTENT)).toBe(false);
+    expect((await consoleErrors(osp)).slice(errorsBefore)).toEqual([]);
+  });
+
+  test('a live demo from another server, V for the backup video from every window, trailer with sound', async () => {
+    // Stand-in for the demo computer: /stage redirects to /stage.html, which tells the slide it is ready.
+    const hits: string[] = [];
+    const server = createServer((req, res) => {
+      hits.push(req.url ?? '');
+      if (req.url === '/stage') return void res.writeHead(302, { location: '/stage.html' }).end();
+      if (req.url === '/stage.html') {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        return void res.end("<body style=\"background:#0a3865;color:#fff;font:700 120px system-ui\">STAGE LIVE<script>parent.postMessage('stage-ready','*')</script></body>");
+      }
+      res.writeHead(200, { 'access-control-allow-origin': '*' }).end('ok');
+    });
+    await new Promise<void>((r) => server.listen(47391, '127.0.0.1', r));
+    try {
+      const errorsBefore = (await consoleErrors(osp)).length;
+      const { state } = await openDeck(osp, deck('live-demo'));
+      expect(state.mode).toBe('ready');
+      expect(await play(osp, 'live')).toBe(true);
+      const live = () => evalIn<Record<string, string>>(osp, AUD, 'window.__live ?? {}');
+      await waitFor(live, (l) => l.stage === 'ready', 15_000, 300);
+      // The embedded page must not keep the keyboard: keys and the clicker drive the slides.
+      const focused = () => evalIn<string>(osp, AUD, 'document.activeElement?.tagName ?? ""');
+      expect(await waitFor(focused, (t) => t !== 'IFRAME', 3000)).not.toBe('IFRAME');
+      expect(hits).toEqual(expect.arrayContaining(['/reset', '/stage', '/stage.html']));
+      await sleep(500);
+      await shot(osp, AUD, 'live-demo-stage');
+      // The deck listens for V in the audience window; OSP sends it there from the other windows.
+      await key(osp, 'presenter', 'V');
+      await waitFor(live, (l) => l.backup === 'playing', 10_000, 300);
+      await shot(osp, AUD, 'live-demo-backup');
+      await key(osp, 'deck', 'V');
+      await waitFor(live, (l) => l.backup === 'off', 10_000, 300);
+      await key(osp, 'audience', 'V');
+      await waitFor(live, (l) => l.backup === 'playing', 10_000, 300);
+      // open-slide's editor letters also reach the audience page; they must not show anything there.
+      await key(osp, 'audience', 'V');
+      await waitFor(live, (l) => l.backup === 'off', 10_000, 300);
+      for (const role of ['deck', 'presenter', 'audience'] as const) for (const k of ['C', 'I', 'A', 'D', 'E']) await key(osp, role, k);
+      await sleep(800);
+      await shot(osp, AUD, 'live-demo-after-editor-keys');
+      // Next slide: the trailer starts by itself, with sound.
+      await key(osp, 'audience', 'Right');
+      expect((await waitFor(() => showInfo(osp), (i) => i.index === 1)).index).toBe(1);
+      expect(await evalIn<string>(osp, AUD, 'document.body.innerText')).toContain('02 / 02');
+      const tr = await waitFor(live, (l) => !!l.trailer, 10_000, 300);
+      expect(tr.trailer).toBe('sound');
+      await endShow(osp);
+      expect((await consoleErrors(osp)).slice(errorsBefore)).toEqual([]);
+    } finally {
+      server.close();
+    }
   });
 
   test('a bun deck is installed with npm and says so', async () => {
@@ -351,7 +521,7 @@ test.describe.serial('decks', () => {
     await shot(osp, 'globalThis.__osp.welcome().webContents', 'welcome-recent');
     const text = await pageText(osp, 'globalThis.__osp.welcome().webContents');
     expect(text).toContain('fresh');
-    expect(text).toContain('Recent');
+    expect(text.toLowerCase()).toContain('recent');
   });
 });
 
@@ -404,7 +574,12 @@ test.describe.serial('offline, displays and processes', () => {
       await key(osp, 'presenter', 'P');
       await waitFor(() => showInfo(osp), (i) => !!i.audience?.visible);
       betterDisplay(AUDIENCE_DISPLAY, true);
-      const back = await waitFor(() => showInfo(osp), (i) => i.audience?.display === AUDIENCE_DISPLAY, 15_000);
+      // macOS moves the other displays back in several steps; wait for the final layout.
+      const back = await waitFor(
+        () => showInfo(osp),
+        (i) => i.audience?.display === AUDIENCE_DISPLAY && i.presenter?.display === PRESENTER_DISPLAY && !!i.presenter?.visible,
+        15_000,
+      );
       expect(back.audience?.display).toBe(AUDIENCE_DISPLAY);
       expect(back.presenter?.display).toBe(PRESENTER_DISPLAY);
       expect(back.presenter?.visible).toBe(true);

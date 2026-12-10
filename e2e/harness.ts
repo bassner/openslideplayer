@@ -44,8 +44,23 @@ export async function launch(userData: string, env: Record<string, string> = {})
   });
   const ev = ((fn: never, arg: never) => app.evaluate(fn, arg)) as Osp['ev'];
   // Native dialogs would block the run: answer them with the first button and record them.
-  await ev(({ dialog, Menu }) => {
+  await ev(({ app: electronApp, dialog, Menu }) => {
     const g = globalThis as Record<string, unknown>;
+    // Console errors from every page (deck view, audience, presenter).
+    g.__consoleErrors = [];
+    electronApp.on('web-contents-created', (_e, wc) => {
+      wc.on('console-message', (event) => {
+        if (event.level !== 'error') return;
+        // Embedded third-party pages (a YouTube player) log their own warnings; only the deck's own frames count.
+        let frameUrl = '';
+        try {
+          frameUrl = event.frame?.url ?? '';
+        } catch {
+          // frame already gone
+        }
+        (g.__consoleErrors as { url: string; frame: string; message: string }[]).push({ url: wc.getURL(), frame: frameUrl, message: event.message });
+      });
+    });
     g.__dialogs = [];
     g.__menus = [];
     g.__pick = null;
@@ -243,6 +258,32 @@ export function alive(pids: number[]): number[] {
   });
 }
 
+// BetterDisplay answers "Failed." when the screen is already in the wanted state.
 export function betterDisplay(name: string, connected: boolean) {
-  execFileSync('betterdisplaycli', ['set', `-name=${name}`, `-connected=${connected ? 'on' : 'off'}`]);
+  const want = connected ? 'on' : 'off';
+  const now = execFileSync('betterdisplaycli', ['get', `-name=${name}`, '-connected'], { encoding: 'utf8' }).trim();
+  if (now !== want) execFileSync('betterdisplaycli', ['set', `-name=${name}`, `-connected=${want}`]);
+}
+
+/** Console errors that pages logged since launch, minus open-slide's own known one. */
+export async function consoleErrors(osp: Osp): Promise<{ url: string; message: string }[]> {
+  const all = await osp.ev(() => (globalThis as Record<string, unknown>).__consoleErrors as { url: string; frame: string; message: string }[]);
+  // open-slide 2.6.0 itself logs this for every deck (checked with a fresh `open-slide init` deck).
+  const origin = (u: string) => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return '';
+    }
+  };
+  return all
+    .filter((e) => !e.frame || origin(e.frame) === origin(e.url))
+    .filter((e) => !e.message.startsWith('Encountered a script tag while rendering React component'))
+    // Logged when an embedded page (YouTube) calls an API its <iframe> does not allow; Chrome shows the same.
+    .filter((e) => !e.message.startsWith('Permissions policy violation:'))
+    .map(({ url, message }) => ({ url, message }));
+}
+
+export async function muted(osp: Osp, target: string): Promise<boolean> {
+  return osp.ev((_e, t: string) => (eval(t) as Electron.WebContents).isAudioMuted(), target);
 }

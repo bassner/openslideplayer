@@ -57,6 +57,19 @@ workspace('bad-lock', { pkg: { dependencies: { 'canvas-confetti': '1.9.4' } }, s
 // 7. Pins an older core → installs and runs the deck's own core (native binding from the cache).
 workspace('own-core', { pkg: { dependencies: { '@open-slide/core': '2.5.0' } }, slides: { legacy: simple('Legacy') } });
 
+// 12. Many popular npm packages plus resources from the internet at run time.
+const zooDeps = {
+  recharts: '3.11.3', d3: '7.9.2', 'chart.js': '4.6.3', 'react-chartjs-2': '6.0.0', three: '0.187.0', motion: '15.0.2',
+  katex: '0.19.1', mermaid: '12.4.1', shiki: '4.6.1', '@iconify/react': '6.0.5', 'date-fns': '4.4.0',
+  'lucide-react': '1.89.0', 'canvas-confetti': '1.9.4',
+};
+workspace('deps-zoo', { pkg: { dependencies: zooDeps }, slides: { zoo: readFileSync(path.join(here, 'fixtures', 'zoo.tsx'), 'utf8') } });
+
+// 13. A live demo from another server, a V key for the backup video, and a trailer with sound.
+const liveDemo = workspace('live-demo', { slides: { live: readFileSync(path.join(here, 'fixtures', 'live-demo.tsx'), 'utf8') } });
+mkdirSync(path.join(liveDemo, 'slides', 'live', 'assets'), { recursive: true });
+cpSync(path.join(here, 'fixtures', 'clip.mp4'), path.join(liveDemo, 'slides', 'live', 'assets', 'clip.mp4'));
+
 // Zips -----------------------------------------------------------------
 const zipDir = (src, zip, { keepParent = true } = {}) => {
   rmSync(zip, { force: true });
