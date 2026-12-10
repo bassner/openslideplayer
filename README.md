@@ -108,4 +108,17 @@ End-to-end tests drive the packaged app on two [BetterDisplay](https://betterdis
 npx playwright test   # builds the test decks in a temp folder (needs internet), deletes everything afterwards
 ```
 
-Notarization runs when electron-builder finds Apple credentials in the environment: `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, an App Store Connect API key (`APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`), or `APPLE_KEYCHAIN` + `APPLE_KEYCHAIN_PROFILE`. Without them the app is signed but not notarized.
+Notarized release (uses a `notarytool` keychain profile, made once with `xcrun notarytool store-credentials`):
+
+```bash
+npm run pack                                                     # signed .app
+ditto -c -k --keepParent release/mac-arm64/OpenSlidePlayer.app /tmp/osp.zip
+xcrun notarytool submit /tmp/osp.zip --keychain-profile "$NOTARY_PROFILE" --wait
+xcrun stapler staple release/mac-arm64/OpenSlidePlayer.app
+npx electron-builder --mac dmg --arm64 --prepackaged release/mac-arm64/OpenSlidePlayer.app -c.mac.identity=null -c.mac.notarize=false
+codesign --sign "Developer ID Application: Patrick Bassner (Z64428558B)" --timestamp release/OpenSlidePlayer-0.1.0-arm64.dmg
+xcrun notarytool submit release/OpenSlidePlayer-0.1.0-arm64.dmg --keychain-profile "$NOTARY_PROFILE" --wait
+xcrun stapler staple release/OpenSlidePlayer-0.1.0-arm64.dmg
+```
+
+(electron-builder's own `APPLE_KEYCHAIN` + `APPLE_KEYCHAIN_PROFILE` route did not find this profile, so the steps run by hand.)
