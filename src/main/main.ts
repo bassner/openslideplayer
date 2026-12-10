@@ -204,8 +204,7 @@ async function clearCache() {
   const { response } = await dialog.showMessageBox({
     type: 'warning',
     message: 'Delete all prepared decks?',
-    detail:
-      'Decks that are open stay. Other decks are prepared again the next time you open them, which can need the internet. Changes made to them in OpenSlidePlayer are lost.',
+    detail: 'Decks that are open stay. Other decks are prepared again the next time you open them, which can need the internet.',
     buttons: ['Delete', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
@@ -328,6 +327,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await cache.clearStaging();
     await cache.removeOrphanPartitions();
+    await cache.resetViteCaches(`${app.getVersion()} open-slide ${getRuntime().coreVersion}`);
     refreshMenu();
     startUpdater({
       changed: () => {

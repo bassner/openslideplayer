@@ -3,10 +3,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { writeNotices } from './notices.mjs';
+import { patchBundledCore } from './patch-open-slide.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'dist');
 rmSync(out, { recursive: true, force: true });
+// Never build with open-slide's editor on, also after `npm ci --ignore-scripts`.
+patchBundledCore(root);
 
 const common = { bundle: true, metafile: true, sourcemap: 'linked', logLevel: 'warning', target: 'chrome140' };
 

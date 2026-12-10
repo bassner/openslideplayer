@@ -42,6 +42,17 @@ describe('deck cache cleanup', () => {
     expect(existsSync(other)).toBe(true);
   });
 
+  it('drops the vite caches once per new stamp', async () => {
+    const cache = await cacheWith(['aaaa']);
+    await cache.resetViteCaches('0.1.1');
+    expect(existsSync(cache.viteCacheDir('aaaa'))).toBe(false);
+    mkdirSync(cache.viteCacheDir('aaaa'), { recursive: true });
+    await cache.resetViteCaches('0.1.1');
+    expect(existsSync(cache.viteCacheDir('aaaa'))).toBe(true);
+    await cache.resetViteCaches('0.1.2');
+    expect(existsSync(cache.viteCacheDir('aaaa'))).toBe(false);
+  });
+
   it('works without a partitions folder', async () => {
     const cache = await cacheWith([]);
     await expect(cache.removeOrphanPartitions()).resolves.toBeUndefined();

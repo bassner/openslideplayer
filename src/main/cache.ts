@@ -70,6 +70,19 @@ export class DeckCache {
     return dir;
   }
 
+  // Vite keeps a prebuilt copy of @open-slide/core per deck and does not notice
+  // when the installed one changes (an OSP update, or the editor patch). A new
+  // stamp drops all of them; they are rebuilt on the next open.
+  async resetViteCaches(stamp: string): Promise<void> {
+    const dir = path.join(this.root, 'vite');
+    const file = path.join(dir, '.osp-stamp');
+    const old = await fs.readFile(file, 'utf8').catch(() => null);
+    if (old === stamp) return;
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(file, stamp);
+  }
+
   async clearStaging(): Promise<void> {
     await fs.rm(path.join(this.root, 'staging'), { recursive: true, force: true });
   }

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { BaseWindow, clipboard, dialog, Menu, WebContentsView } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState } from './bridge-hub';
 import { type DeckCache, type DeckMeta, hashFile, hashWorkspace, removeRootCaches } from './cache';
+import { patchCore } from './core-patch';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
 import { copyFolder, extractZip, IntakeError, inputKind } from './intake';
 import { askForLocalNetwork, deckLanHosts } from './lan';
@@ -409,6 +410,17 @@ export class DeckSession {
 
     this.step('Starting open-slide…');
     const core = meta.prepared?.core ?? 'bundled';
+    // The open-slide OSP ships is patched at build time; a deck's own one here.
+    if (core === 'own') {
+      let full = false;
+      try {
+        const { switches, changed, left } = patchCore(path.join(workspace, 'node_modules', '@open-slide', 'core'));
+        full = switches > 0 && left.length === 0;
+        // Vite's dependency cache would still hold the unpatched code.
+        if (changed > 0) await fs.rm(cache.viteCacheDir(id), { recursive: true, force: true });
+      } catch {}
+      if (!full) this.log("This deck's own open-slide may still show its editor. Changes are not saved.\n");
+    }
     const server = new DeckServer({
       runtime: rt,
       workspace,

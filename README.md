@@ -73,7 +73,7 @@ Presentation clickers work out of the box: they send the keys above (PageDown/Pa
 
 During a show the slides window has a black background, keeps 16:9, hides the cursor after 2 seconds, and the display does not go to sleep. Only the slides window plays sound; the presenter view and the deck window stay silent.
 
-Keys the deck itself uses (for example **V** for a backup video) work from every window: OSP sends letter keys pressed in the presenter view or the deck window to the slides. open-slide's editor keys (**C** comments, **E** edit, **I** inspector, **A** agent) do nothing during a show, so a stray key cannot switch the slides into the editor. A deck cannot use C, E or I as its own keys during a show.
+Keys the deck itself uses (for example **V** for a backup video) work from every window: OSP sends letter keys pressed in the presenter view or the deck window to the slides. During a show OSP holds back **C**, **E** and **I** (open-slide's editor keys), so a deck cannot use them as its own keys then.
 
 When the show ends, the deck window shows the page you stopped on.
 
@@ -88,7 +88,8 @@ An open-slide workspace can hold several presentations (`slides/<name>/`).
 
 ## Known limits
 
-- Edits made in the app (visual editor, notes, comments) are saved in OSP's copy of the deck, not in your original zip or folder. **File → Show Prepared Decks in Finder** shows that copy.
+- OSP only presents. open-slide's editor, comments, design panel and agent panel are switched off, and OSP blocks every change to the deck. To change a deck, edit the original and open it again.
+- A deck from the recent list opens as it was when you last opened the original. After changing the original, open the original again (drop it on the app or use **File → Open…**).
 - Decks that import extra packages need the internet the first time they are opened.
 - During a show, keys always go to the slides, also when a slide embeds another page (a live demo, a video player). Typing into a text field inside such an embedded page does not work during a show.
 - Things a slide loads from the internet while it runs (web fonts, images, videos, embeds, APIs) need the internet during the talk, just like in a browser.
@@ -131,4 +132,4 @@ It needs the Developer ID certificate in the keychain, a `notarytool` keychain p
 
 OpenSlidePlayer is free software under the [GNU Affero General Public License 3.0](LICENSE) (AGPL-3.0-only).
 
-OSP is not made by or affiliated with the open-slide project. It ships the unchanged `@open-slide/core` package (MIT, © 2026 Yiwei Ho), Electron, Node.js and other open-source packages under their own licenses. The app lists all of them in **Help → Third-Party Licenses** (`THIRD-PARTY-NOTICES.txt`, made by `npm run build`).
+OSP is not made by or affiliated with the open-slide project. It ships the `@open-slide/core` package (MIT, © 2026 Yiwei Ho) with its editor and agent panel switched off (`scripts/patch-open-slide.mjs`), Electron, Node.js and other open-source packages under their own licenses. The app lists all of them in **Help → Third-Party Licenses** (`THIRD-PARTY-NOTICES.txt`, made by `npm run build`).

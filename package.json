@@ -14,6 +14,7 @@
   "main": "dist/main/main.js",
   "type": "commonjs",
   "scripts": {
+    "postinstall": "node scripts/patch-open-slide.mjs",
     "build": "node scripts/build.mjs",
     "dev": "node scripts/build.mjs && electron .",
     "fetch-node": "node scripts/fetch-node.mjs",

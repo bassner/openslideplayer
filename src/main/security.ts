@@ -5,6 +5,20 @@ import { session, shell, type Session, type WebContents } from 'electron';
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write']);
 const deckSessions = new Map<string, Session>();
 
+// Requests that change the deck: open-slide's dev server takes edits, comments,
+// uploads, agent sessions and its own update on /__ endpoints, all with a method
+// other than GET. Blocked as a second guard next to the editor patch
+// (core-patch.ts), also for a deck whose own open-slide could not be patched.
+export function changesDeck(method: string, url: string): boolean {
+  if (method === 'GET' || method === 'HEAD') return false;
+  try {
+    const u = new URL(url);
+    return (u.hostname === '127.0.0.1' || u.hostname === 'localhost') && u.pathname.startsWith('/__');
+  } catch {
+    return false;
+  }
+}
+
 export function isHttpUrl(url: string): boolean {
   return /^https?:\/\//i.test(url);
 }
@@ -30,6 +44,11 @@ export function deckSession(deckId: string): Session {
       callback(allowed);
     });
     ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      const cancel = changesDeck(details.method, details.url);
+      if (cancel) console.log(`[osp] blocked ${details.method} ${details.url}`);
+      callback({ cancel });
+    });
   }
   return ses;
 }

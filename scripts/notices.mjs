@@ -39,6 +39,9 @@ export function noticeFor(dir, fallbackDir = FALLBACK_DIR) {
   const files = readdirSync(dir).filter((f) => LICENSE_FILE.test(f)).sort();
   // MPL-2.0 §3.2: say where the source of this exact version is.
   if (/MPL/.test(license) && repo) lines.push(`Source of this version: ${repo}/tree/v${pkg.version}`);
+  if (pkg.name === '@open-slide/core') {
+    lines.push('Changed by OpenSlidePlayer: editor and agent panel switched off (scripts/patch-open-slide.mjs in the OpenSlidePlayer source).');
+  }
   if (files.length === 0) {
     const fallback = path.join(fallbackDir, `${pkg.name.replace('/', '+')}.txt`);
     if (!existsSync(fallback)) throw new Error(`${pkg.name} ships no license file: add its upstream license text as ${fallback}`);
