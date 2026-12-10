@@ -1,14 +1,22 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { hashWorkspace } from '../src/main/cache';
 import { findWorkspaces, listPresentations, workspaceName } from '../src/main/detect';
 import { copyFolder, extractZip, IntakeError, safeEntryPath } from '../src/main/intake';
 import { isJunkPath } from '../src/main/junk';
 import { makeZip } from './zip-writer';
 
-const tmp = () => mkdtempSync(path.join(tmpdir(), 'osp-test-'));
+const made: string[] = [];
+const tmp = () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'osp-test-'));
+  made.push(dir);
+  return dir;
+};
+afterAll(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+});
 const PKG = JSON.stringify({ name: 'demo', dependencies: { '@open-slide/core': '^2.6.0' } });
 const SLIDE = 'export default [() => null];\n';
 

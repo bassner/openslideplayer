@@ -1,14 +1,22 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { type KeyInput, showAction, startAction } from '../src/main/keys';
 import { isLanIPv4, lanHosts } from '../src/main/lan';
 import { parseState } from '../src/main/bridge-hub';
 import { computeLayout, type DisplayInfo } from '../src/main/layout';
 import { detectPackageManager, importedPackages, planInstall, sanitizeWorkspace } from '../src/main/prepare';
 
-const tmp = () => mkdtempSync(path.join(tmpdir(), 'osp-test-'));
+const made: string[] = [];
+const tmp = () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'osp-test-'));
+  made.push(dir);
+  return dir;
+};
+afterAll(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+});
 
 function workspace(pkg: object, files: Record<string, string> = {}): string {
   const dir = tmp();
