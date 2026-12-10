@@ -56,6 +56,10 @@ export class DeckCache {
   viteCacheDir(id: string) {
     return path.join(this.root, 'vite', id);
   }
+  // Electron's folder for the persist:osp-<id> partition (see security.ts).
+  partitionDir(id: string) {
+    return path.join(this.root, 'Partitions', `osp-${id}`);
+  }
   private get aliasFile() {
     return path.join(this.root, 'aliases.json');
   }
@@ -149,6 +153,17 @@ export class DeckCache {
   async remove(id: string): Promise<void> {
     await fs.rm(this.deckDir(id), { recursive: true, force: true });
     await fs.rm(this.viteCacheDir(id), { recursive: true, force: true });
+    await fs.rm(this.partitionDir(id), { recursive: true, force: true });
+  }
+
+  // Partitions of decks that are no longer in the cache. Run before any deck
+  // session exists, so no partition is in use.
+  async removeOrphanPartitions(): Promise<void> {
+    const names = await fs.readdir(path.join(this.root, 'Partitions')).catch(() => [] as string[]);
+    for (const name of names) {
+      const id = /^osp-([0-9a-f]+)$/.exec(name)?.[1];
+      if (id && !this.readMeta(id)) await fs.rm(this.partitionDir(id), { recursive: true, force: true });
+    }
   }
 }
 

@@ -5,6 +5,7 @@ import { DeckCache } from './cache';
 import { type AppContext, DeckSession } from './deck';
 import { assetPath, getRuntime } from './paths';
 import { killAllRuns } from './run';
+import { clearDeckSession } from './security';
 import type { Show } from './show';
 import { homeWorkArea, reveal, TEST } from './test-env';
 import { checkNow, installAndRestart, showEnded, startUpdater, updateReady, updatesEnabled } from './updater';
@@ -171,7 +172,7 @@ ipcMain.handle('osp:shell', async (e, action: string, arg: unknown) => {
       if (typeof arg === 'string') openCached(arg);
       return;
     case 'forget-recent':
-      if (typeof arg === 'string' && !owners.has(arg)) await cache.remove(arg);
+      if (typeof arg === 'string' && !owners.has(arg)) await forgetDeck(arg);
       return recentDecks();
     case 'recent':
       return recentDecks();
@@ -194,17 +195,23 @@ ipcMain.on('osp:drop', (e, paths: unknown) => {
   for (const p of paths) if (typeof p === 'string' && path.isAbsolute(p) && existsSync(p)) openPath(p);
 });
 
+async function forgetDeck(id: string) {
+  await clearDeckSession(id);
+  await cache.remove(id);
+}
+
 async function clearCache() {
   const { response } = await dialog.showMessageBox({
     type: 'warning',
     message: 'Delete all prepared decks?',
-    detail: 'Decks that are open stay. Other decks are prepared again the next time you open them, which can need the internet.',
+    detail:
+      'Decks that are open stay. Other decks are prepared again the next time you open them, which can need the internet. Changes made to them in OpenSlidePlayer are lost.',
     buttons: ['Delete', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
   });
   if (response !== 0) return;
-  for (const meta of await cache.list()) if (!owners.has(meta.id)) await cache.remove(meta.id);
+  for (const meta of await cache.list()) if (!owners.has(meta.id)) await forgetDeck(meta.id);
   await cache.clearStaging();
   welcome?.webContents.send('osp:recent-changed');
 }
@@ -320,6 +327,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     await cache.clearStaging();
+    await cache.removeOrphanPartitions();
     refreshMenu();
     startUpdater({
       changed: () => {

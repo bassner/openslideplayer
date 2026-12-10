@@ -3,7 +3,7 @@ import { session, shell, type Session, type WebContents } from 'electron';
 // No HTML fullscreen: OSP sizes its show windows itself, and a deck page that
 // enters present mode on its own is handed over to the show controller.
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write']);
-const configured = new WeakSet<Session>();
+const deckSessions = new Map<string, Session>();
 
 export function isHttpUrl(url: string): boolean {
   return /^https?:\/\//i.test(url);
@@ -22,8 +22,8 @@ export function sameOrigin(url: string, origin: string): boolean {
 // unrelated decks must not share localStorage on a reused port.
 export function deckSession(deckId: string): Session {
   const ses = session.fromPartition(`persist:osp-${deckId}`);
-  if (!configured.has(ses)) {
-    configured.add(ses);
+  if (!deckSessions.has(deckId)) {
+    deckSessions.set(deckId, ses);
     ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
       const allowed = ALLOWED_PERMISSIONS.has(permission);
       if (!allowed) console.log(`[osp] denied permission "${permission}" for ${details.requestingUrl}`);
@@ -32,6 +32,12 @@ export function deckSession(deckId: string): Session {
     ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
   }
   return ses;
+}
+
+// Empties the partition of a deck this run has opened. Electron keeps the
+// session alive, so deleting its folder alone would leave data in use.
+export async function clearDeckSession(deckId: string): Promise<void> {
+  await deckSessions.get(deckId)?.clearData();
 }
 
 export type ContentPolicy = {
