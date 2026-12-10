@@ -1,0 +1,80 @@
+import { session, shell, type Session, type WebContents } from 'electron';
+
+// No HTML fullscreen: OSP sizes its show windows itself, and a deck page that
+// enters present mode on its own is handed over to the show controller.
+const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write']);
+const configured = new WeakSet<Session>();
+
+export function isHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}
+
+export function sameOrigin(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+// One storage partition per deck, shared by its deck, audience and presenter
+// views: open-slide's presenter sync needs one origin and one session, and
+// unrelated decks must not share localStorage on a reused port.
+export function deckSession(deckId: string): Session {
+  const ses = session.fromPartition(`persist:osp-${deckId}`);
+  if (!configured.has(ses)) {
+    configured.add(ses);
+    ses.setPermissionRequestHandler((_wc, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
+    ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+  }
+  return ses;
+}
+
+export type ContentPolicy = {
+  origin: () => string;
+  // A same-origin window.open of the presenter route. Returns nothing: the
+  // show controller decides what to open.
+  onPresenterRequest?: (slideId: string) => void;
+};
+
+function presenterSlide(url: string): string | null {
+  try {
+    const m = /^\/s\/([^/]+)\/presenter\/?$/.exec(new URL(url).pathname);
+    return m?.[1] ? decodeURIComponent(m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Deck content is untrusted code: it may only show pages from its own local
+// server. Everything else opens in the default browser or is blocked.
+export function applyContentPolicy(contents: WebContents, policy: ContentPolicy): void {
+  const guard = (event: Electron.Event, url: string) => {
+    if (sameOrigin(url, policy.origin())) return;
+    event.preventDefault();
+    if (isHttpUrl(url)) void shell.openExternal(url);
+  };
+  contents.on('will-navigate', (e) => guard(e, e.url));
+  contents.on('will-redirect', (e) => guard(e, e.url));
+  contents.on('will-attach-webview', (e) => e.preventDefault());
+  contents.setWindowOpenHandler(({ url }) => {
+    if (sameOrigin(url, policy.origin())) {
+      const slide = presenterSlide(url);
+      if (slide) policy.onPresenterRequest?.(slide);
+    } else if (isHttpUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+}
+
+export const contentWebPreferences = (preload: string, ses: Session): Electron.WebPreferences => ({
+  preload,
+  session: ses,
+  sandbox: true,
+  contextIsolation: true,
+  nodeIntegration: false,
+  webviewTag: false,
+  spellcheck: false,
+  backgroundThrottling: false,
+});

@@ -1,0 +1,405 @@
+// OSP's own UI: the welcome window, and the deck window's preparing/error
+// screens and toolbar. Deck names come from untrusted package.json files, so
+// all text goes in through textContent, never innerHTML.
+
+type Presentation = { id: string; title: string };
+type ShellState = {
+  mode: 'preparing' | 'error' | 'ready';
+  title: string;
+  step: string;
+  error: string | null;
+  notices: string[];
+  presentations: Presentation[];
+  currentSlideId: string | null;
+  show: 'idle' | 'starting' | 'running';
+  showError: string | null;
+  displays: number;
+};
+type Recent = { id: string; name: string; lastOpened: number; source: string };
+type Anchor = { x: number; y: number };
+
+declare global {
+  interface Window {
+    osp: {
+      invoke: (action: string, arg?: unknown) => Promise<unknown>;
+      onState: (l: (s: ShellState) => void) => () => void;
+      onLog: (l: (text: string) => void) => () => void;
+      onLogReset: (l: () => void) => () => void;
+      onRecentChanged: (l: () => void) => () => void;
+      pathForFile: (file: File) => string;
+    };
+  }
+}
+
+const ICONS = {
+  play: '<svg viewBox="0 0 16 16"><path d="M4 2.8v10.4c0 .6.7 1 1.2.6l8.1-5.2a.7.7 0 0 0 0-1.2L5.2 2.2A.7.7 0 0 0 4 2.8Z" fill="currentColor"/></svg>',
+  stop: '<svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>',
+  folder:
+    '<svg viewBox="0 0 16 16"><path d="M1.75 3.5c0-.7.55-1.25 1.25-1.25h3.1l1.6 1.6h5.3c.7 0 1.25.55 1.25 1.25v6.9c0 .7-.55 1.25-1.25 1.25H3c-.7 0-1.25-.55-1.25-1.25Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+  drop: '<svg class="big" viewBox="0 0 32 32"><path d="M16 4v16m0 0-6-6m6 6 6-6M5 21v3.5A3.5 3.5 0 0 0 8.5 28h15a3.5 3.5 0 0 0 3.5-3.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  x: '<svg viewBox="0 0 12 12"><path d="m3 3 6 6M9 3 3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  chevronDown: '<svg viewBox="0 0 10 10"><path d="m2 3.5 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  chevronRight: '<svg viewBox="0 0 10 10"><path d="m3.5 2 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  alert: '<svg viewBox="0 0 20 20"><path d="M10 6v5m0 3.2v.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  info: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4M8 4.9v.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  oneDisplay:
+    '<svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="8.5" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 13.5h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  twoDisplays:
+    '<svg viewBox="0 0 16 16"><rect x="0.8" y="4" width="7.5" height="5.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9.2" y="2.5" width="6" height="8.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 12.5h4M10.5 13.5h3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+};
+
+type Child = Node | string | null | undefined | false;
+
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Record<string, unknown> = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = String(v);
+    else if (k === 'html') el.innerHTML = String(v); // constant icons only
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v as EventListener);
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of children) if (c !== null && c !== undefined && c !== false) el.append(c);
+  return el;
+}
+
+const icon = (svg: string) => h('span', { class: 'icon', html: svg, style: 'display:inline-flex' });
+
+function anchorOf(el: Element): Anchor {
+  const r = el.getBoundingClientRect();
+  return { x: Math.round(r.left), y: Math.round(r.bottom + 4) };
+}
+
+function relativeTime(t: number): string {
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const d = Math.floor(s / 86400);
+  if (d === 1) return 'yesterday';
+  if (d < 30) return `${d} days ago`;
+  return new Date(t).toLocaleDateString();
+}
+
+function baseName(p: string): string {
+  return p.split('/').filter(Boolean).pop() ?? p;
+}
+
+const app = document.getElementById('app') as HTMLElement;
+
+// --- drag and drop (both windows) ------------------------------------------
+
+function setupDrop() {
+  let depth = 0;
+  document.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    depth++;
+    document.body.classList.add('dragging');
+  });
+  document.addEventListener('dragleave', () => {
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) document.body.classList.remove('dragging');
+  });
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    depth = 0;
+    document.body.classList.remove('dragging');
+    for (const file of Array.from(e.dataTransfer?.files ?? [])) {
+      const p = window.osp.pathForFile(file);
+      if (p) void window.osp.invoke('open-path', p);
+    }
+  });
+}
+
+// --- welcome ---------------------------------------------------------------
+
+function renderWelcome(recent: Recent[]) {
+  const list = recent.length
+    ? h(
+        'div',
+        { class: 'recent', role: 'list' },
+        ...recent.map((r) => {
+          const forget = h('span', {
+            class: 'forget',
+            role: 'button',
+            title: 'Remove from list',
+            html: ICONS.x,
+            onclick: async (e: Event) => {
+              e.stopPropagation();
+              renderWelcome((await window.osp.invoke('forget-recent', r.id)) as Recent[]);
+            },
+          });
+          return h(
+            'button',
+            {
+              class: 'recent-row',
+              role: 'listitem',
+              title: r.source,
+              onclick: () => void window.osp.invoke('open-recent', r.id),
+            },
+            h('span', { class: 'thumb' }, (r.name.trim()[0] ?? '?').toUpperCase()),
+            h('span', {}, h('div', { class: 'name' }, r.name), h('div', { class: 'meta' }, baseName(r.source))),
+            h('span', { class: 'side' }, relativeTime(r.lastOpened), forget),
+          );
+        }),
+      )
+    : h('div', { class: 'empty' }, 'Decks you open show up here. They open again instantly, also without internet.');
+
+  app.replaceChildren(
+    h(
+      'div',
+      { class: 'welcome' },
+      h(
+        'section',
+        { class: 'welcome-left drag' },
+        h('div', { class: 'app-mark', html: ICONS.play }),
+        h('h1', {}, 'OpenSlidePlayer'),
+        h('p', { class: 'lede' }, 'Open an open-slide deck and present it like Keynote.'),
+        h(
+          'div',
+          { class: 'dropzone' },
+          h('span', { html: ICONS.drop, style: 'display:contents' }),
+          h('div', { class: 'hint' }, 'Drop a deck here', h('small', {}, '.zip file or folder')),
+          h(
+            'button',
+            { class: 'btn btn-primary', onclick: () => void window.osp.invoke('open-dialog') },
+            'Open Deck…',
+            h('kbd', {}, '⌘O'),
+          ),
+        ),
+      ),
+      h(
+        'section',
+        { class: 'welcome-right drag' },
+        h('div', { class: 'section-title' }, 'Recent'),
+        list,
+        h(
+          'div',
+          { class: 'shortcuts' },
+          h('span', {}, h('b', {}, '⌥⌘P'), ' play'),
+          h('span', {}, h('b', {}, 'X'), ' swap displays'),
+          h('span', {}, h('b', {}, 'B'), ' black'),
+          h('span', {}, h('b', {}, 'Esc'), ' end'),
+        ),
+      ),
+    ),
+  );
+}
+
+async function welcome() {
+  setupDrop();
+  const load = async () => renderWelcome((await window.osp.invoke('recent')) as Recent[]);
+  window.osp.onRecentChanged(() => void load());
+  window.addEventListener('focus', () => void load());
+  await load();
+}
+
+// --- deck window -----------------------------------------------------------
+
+const logEl = h('pre', { class: 'log' });
+let detailsOpen = false;
+
+function appendLog(text: string) {
+  const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 24;
+  logEl.append(text);
+  if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+}
+
+function detailsToggle(container: HTMLElement) {
+  return h(
+    'button',
+    {
+      class: 'details-toggle',
+      onclick: () => {
+        detailsOpen = !detailsOpen;
+        container.classList.toggle('details-open', detailsOpen);
+        if (detailsOpen) logEl.scrollTop = logEl.scrollHeight;
+      },
+    },
+    icon(ICONS.chevronRight),
+    'Details',
+  );
+}
+
+function renderPreparing(s: ShellState) {
+  const body = h('div', { class: `stage-body${detailsOpen ? ' details-open' : ''}` });
+  body.append(
+    h(
+      'div',
+      { class: 'prep' },
+      h('h2', {}, s.title || 'Preparing deck…'),
+      h('div', { class: 'step' }, s.step || 'Preparing deck…'),
+      h('div', { class: 'bar', role: 'progressbar', 'aria-label': 'Preparing deck' }),
+      detailsToggle(body),
+    ),
+    logEl,
+  );
+  app.replaceChildren(h('div', { class: 'stage' }, h('div', { class: 'stage-top drag' }), body));
+}
+
+function renderError(s: ShellState) {
+  const body = h('div', { class: `stage-body${detailsOpen ? ' details-open' : ''}` });
+  body.append(
+    h(
+      'div',
+      { class: 'prep' },
+      h('div', { class: 'error-icon', html: ICONS.alert }),
+      h('h2', {}, `“${s.title}” could not be opened`),
+      h('div', { class: 'error-text' }, s.error ?? ''),
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { class: 'btn btn-primary', onclick: () => void window.osp.invoke('retry') }, 'Try Again'),
+        h(
+          'button',
+          {
+            class: 'btn btn-quiet',
+            onclick: async (e: Event) => {
+              await window.osp.invoke('copy-log');
+              const b = e.currentTarget as HTMLButtonElement;
+              b.textContent = 'Copied';
+              setTimeout(() => (b.textContent = 'Copy Log'), 1500);
+            },
+          },
+          'Copy Log',
+        ),
+      ),
+      detailsToggle(body),
+    ),
+    logEl,
+  );
+  app.replaceChildren(h('div', { class: 'stage' }, h('div', { class: 'stage-top drag' }), body));
+}
+
+function renderToolbar(s: ShellState) {
+  const current = s.presentations.find((p) => p.id === s.currentSlideId);
+  const many = s.presentations.length > 1;
+  const switcherLabel = current?.title ?? (many ? `${s.presentations.length} presentations` : '');
+  const switcher = switcherLabel
+    ? h(
+        'button',
+        {
+          class: `switcher${many ? '' : ' static'}`,
+          title: many ? 'Switch presentation' : undefined,
+          onclick: (e: Event) => void window.osp.invoke('switch-menu', anchorOf(e.currentTarget as Element)),
+        },
+        h('span', {}, switcherLabel),
+        many && icon(ICONS.chevronDown),
+      )
+    : null;
+
+  const notices = s.notices.length
+    ? h(
+        'button',
+        {
+          class: 'chip chip-note',
+          title: s.notices.join('\n'),
+          onclick: () => void window.osp.invoke('show-notices'),
+        },
+        icon(ICONS.info),
+        s.notices.length === 1 ? 'Note' : `${s.notices.length} notes`,
+      )
+    : null;
+
+  const showError = s.showError
+    ? h(
+        'button',
+        {
+          class: 'chip chip-error',
+          title: s.showError,
+          onclick: (e: Event) => void window.osp.invoke('play', anchorOf(e.currentTarget as Element)),
+        },
+        icon(ICONS.alert),
+        'Show did not start · Retry',
+      )
+    : null;
+
+  const dual = s.displays > 1;
+  const displays = h(
+    'span',
+    {
+      class: 'displays',
+      title: dual
+        ? 'Slides on the external display, presenter view on this one. Press X during the show to swap.'
+        : 'One display: slides fill the screen. Press P during the show to see the presenter view.',
+    },
+    icon(dual ? ICONS.twoDisplays : ICONS.oneDisplay),
+    dual ? `${s.displays} displays` : '1 display',
+  );
+
+  let play: HTMLElement;
+  if (s.show === 'running') {
+    play = h(
+      'button',
+      { class: 'btn btn-primary', onclick: () => void window.osp.invoke('end-show') },
+      h('span', { class: 'live-dot' }),
+      'End Show',
+      h('kbd', {}, 'esc'),
+    );
+  } else if (s.show === 'starting') {
+    play = h('button', { class: 'btn btn-primary', disabled: true }, h('span', { class: 'spinner' }), 'Starting…');
+  } else {
+    play = h(
+      'button',
+      {
+        class: 'btn btn-primary',
+        title: 'Play from the current page',
+        onclick: (e: Event) => void window.osp.invoke('play', anchorOf(e.currentTarget as Element)),
+      },
+      icon(ICONS.play),
+      'Play',
+      h('kbd', {}, '⌥⌘P'),
+    );
+  }
+
+  app.replaceChildren(
+    h(
+      'div',
+      { class: 'toolbar drag' },
+      h(
+        'div',
+        { class: 'crumbs' },
+        h('span', { class: 'deck-name', title: s.title }, s.title),
+        switcher && h('span', { class: 'crumb-sep' }, '/'),
+        switcher,
+      ),
+      notices,
+      showError,
+      displays,
+      play,
+    ),
+  );
+}
+
+function deck() {
+  setupDrop();
+  window.osp.onLog(appendLog);
+  window.osp.onLogReset(() => logEl.replaceChildren());
+  window.osp.onState((s) => {
+    if (s.mode === 'ready') renderToolbar(s);
+    else if (s.mode === 'error') renderError(s);
+    else renderPreparing(s);
+  });
+  renderPreparing({
+    mode: 'preparing',
+    title: '',
+    step: 'Preparing deck…',
+    error: null,
+    notices: [],
+    presentations: [],
+    currentSlideId: null,
+    show: 'idle',
+    showError: null,
+    displays: 1,
+  });
+}
+
+if (location.hash === '#welcome') void welcome();
+else deck();
+
+export {};

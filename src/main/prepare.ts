@@ -212,6 +212,7 @@ async function runInstall(
   pm: PackageManager,
   withLock: boolean,
   log: (text: string) => void,
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; offline: boolean }> {
   const [cmd, args] = installArgs(pm, withLock, root);
   log(`$ ${cmd} ${args.join(' ')}\n`);
@@ -220,6 +221,7 @@ async function runInstall(
     env: installEnv(rt),
     timeoutMs: 10 * 60 * 1000,
     onOutput: log,
+    signal,
   });
   const res = await done;
   if (res.timedOut) log('\nThe install took longer than 10 minutes and was stopped.\n');
@@ -230,6 +232,7 @@ export async function prepareWorkspace(
   rt: Runtime,
   root: string,
   log: (text: string) => void,
+  signal?: AbortSignal,
 ): Promise<{ prepared: PreparedInfo; notices: string[] }> {
   const notices: string[] = [];
   for (const note of await sanitizeWorkspace(root)) log(`${note}\n`);
@@ -253,7 +256,8 @@ export async function prepareWorkspace(
   }
   await fs.rm(path.join(root, 'node_modules'), { recursive: true, force: true });
 
-  let result = await runInstall(rt, root, pm, lockfile !== null, log);
+  let result = await runInstall(rt, root, pm, lockfile !== null, log, signal);
+  if (signal?.aborted) throw new PrepareError('Cancelled.');
   if (!result.ok && result.offline) {
     throw new PrepareError(
       'This deck needs extra packages, and they could not be downloaded. Connect to the internet once; after that it opens offline.',
@@ -263,7 +267,8 @@ export async function prepareWorkspace(
     log(`\nInstall with ${lockfile} failed. Trying once more without it.\n`);
     await fs.rm(path.join(root, lockfile), { force: true });
     await fs.rm(path.join(root, 'node_modules'), { recursive: true, force: true });
-    result = await runInstall(rt, root, pm, false, log);
+    if (signal?.aborted) throw new PrepareError('Cancelled.');
+    result = await runInstall(rt, root, pm, false, log, signal);
     if (result.ok) notices.push(`The deck's ${lockfile} did not work, so its packages were installed without it.`);
   }
   if (!result.ok) {

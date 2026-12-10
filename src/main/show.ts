@@ -1,0 +1,293 @@
+import { type BaseWindow, BrowserWindow, powerSaveBlocker, screen, type Session, type WebContents } from 'electron';
+import { type BridgeMsg, onBridge, type PresenterState, sendCommand } from './bridge-hub';
+import { type KeyInput, showAction, type WindowRole } from './keys';
+import { computeLayout } from './layout';
+import { applyContentPolicy, contentWebPreferences } from './security';
+import { focus, reveal, showDisplays as displays } from './test-env';
+
+const READY_TIMEOUT_MS = 20_000;
+const START_KEY_INTERVAL_MS = 300;
+
+export type ShowHost = {
+  deckId: string;
+  origin: string;
+  session: Session;
+  bridgePreload: string;
+  deckWindow: BaseWindow;
+  // Deck window contents (toolbar + deck page). During a show they drive it.
+  deckContents: () => WebContents[];
+  onEnded: (last: { slideId: string; index: number } | null, error?: string) => void;
+};
+
+type Phase = 'starting' | 'running' | 'ended';
+
+export class Show {
+  private phase: Phase = 'starting';
+  private audience: BrowserWindow;
+  private presenter: BrowserWindow;
+  private state: PresenterState | null = null;
+  private slideId: string;
+  private swapped = false;
+  // One display: which of the two views fills it.
+  private singleView: 'audience' | 'presenter' = 'audience';
+  private presenterHidden = false;
+  private present = { active: false, warming: true };
+  private blocker: number | null = null;
+  private cleanups: (() => void)[] = [];
+  private layoutTimer: NodeJS.Timeout | null = null;
+  private readyResolve: (() => void) | null = null;
+
+  constructor(
+    private readonly host: ShowHost,
+    slideId: string,
+    private readonly startIndex: number,
+  ) {
+    this.slideId = slideId;
+    const make = () =>
+      new BrowserWindow({
+        show: false,
+        frame: false,
+        backgroundColor: '#000000',
+        hasShadow: false,
+        roundedCorners: false,
+        enableLargerThanScreen: true,
+        fullscreenable: false,
+        minimizable: false,
+        skipTaskbar: true,
+        title: 'OpenSlidePlayer Show',
+        webPreferences: contentWebPreferences(host.bridgePreload, host.session),
+      });
+    this.audience = make();
+    this.presenter = make();
+    this.presenter.setBackgroundColor('#0a0a0a');
+    for (const [win, role] of [
+      [this.audience, 'audience'],
+      [this.presenter, 'presenter'],
+    ] as const) {
+      applyContentPolicy(win.webContents, { origin: () => host.origin });
+      win.webContents.on('before-input-event', (e, input) => this.onKey(role, e, input));
+      win.on('closed', () => this.end());
+      win.webContents.on('render-process-gone', () => this.end('The show window stopped unexpectedly.'));
+    }
+    this.cleanups.push(onBridge(this.audience.webContents, (m) => this.onAudience(m)));
+    this.cleanups.push(onBridge(this.presenter.webContents, (m) => this.onPresenter(m)));
+  }
+
+  get running(): boolean {
+    return this.phase !== 'ended';
+  }
+
+  async start(): Promise<void> {
+    const { origin } = this.host;
+    const id = encodeURIComponent(this.slideId);
+    this.applyLayout(false);
+    const ready = new Promise<void>((resolve) => {
+      this.readyResolve = resolve;
+    });
+    await Promise.all([
+      this.audience.loadURL(`${origin}/s/${id}?p=${this.startIndex + 1}`),
+      this.presenter.loadURL(`${origin}/s/${id}/presenter`),
+    ]).catch(() => {});
+    if (!this.running) return;
+    // Keeps Player controls from holding keyboard focus (see bridge.ts).
+    this.audience.webContents.send('osp:audience');
+
+    // open-slide has no URL that starts present mode; its Return shortcut does
+    // (slide.tsx). Repeat until the Player is mounted; Return does nothing in
+    // the Player itself, so extra presses are harmless.
+    const keyTimer = setInterval(() => {
+      if (this.present.active || !this.running) return;
+      this.audience.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+      this.audience.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    }, START_KEY_INTERVAL_MS);
+    const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), READY_TIMEOUT_MS));
+    const result = await Promise.race([ready.then(() => 'ready' as const), timeout]);
+    clearInterval(keyTimer);
+    if (!this.running) return;
+    if (result === 'timeout') {
+      this.end('The slides did not start within 20 seconds.');
+      return;
+    }
+
+    this.phase = 'running';
+    this.blocker = powerSaveBlocker.start('prevent-display-sleep');
+    const onDisplays = () => this.scheduleLayout();
+    screen.on('display-added', onDisplays);
+    screen.on('display-removed', onDisplays);
+    screen.on('display-metrics-changed', onDisplays);
+    this.cleanups.push(() => {
+      screen.off('display-added', onDisplays);
+      screen.off('display-removed', onDisplays);
+      screen.off('display-metrics-changed', onDisplays);
+    });
+    for (const wc of this.host.deckContents()) {
+      const handler = (e: Electron.Event, input: Electron.Input) => this.onKey('deck', e, input);
+      wc.on('before-input-event', handler);
+      this.cleanups.push(() => {
+        if (!wc.isDestroyed()) wc.off('before-input-event', handler);
+      });
+    }
+    this.applyLayout(true);
+  }
+
+  private checkReady() {
+    if (this.phase !== 'starting') return;
+    if (this.present.active && !this.present.warming && this.state) {
+      this.readyResolve?.();
+      this.readyResolve = null;
+    }
+  }
+
+  private onAudience(msg: BridgeMsg) {
+    if (msg.kind === 'state') {
+      this.state = msg.state;
+      this.slideId = msg.slideId;
+      this.checkReady();
+    } else if (msg.kind === 'present') {
+      const wasActive = this.present.active;
+      this.present = { active: msg.active, warming: msg.warming };
+      // The Player left present mode on its own (Esc on the last overlay,
+      // or its Exit button): the talk is over.
+      if (this.phase === 'running' && wasActive && !msg.active) this.end();
+      this.checkReady();
+    } else if (msg.kind === 'route' && msg.slideId) {
+      this.slideId = msg.slideId;
+    }
+  }
+
+  private onPresenter(_msg: BridgeMsg) {
+    // The presenter page sends its own commands on open-slide's channel; the
+    // audience bridge reports the resulting state.
+  }
+
+  command(cmd: Record<string, unknown>) {
+    sendCommand(this.audience.webContents, cmd);
+  }
+
+  // Mirrors open-slide's jump input (typed digits + Return, 1.2 s idle flush)
+  // so clicker Return/Backspace only navigate when no page number is pending.
+  private digits = 0;
+  private lastDigitAt = 0;
+
+  private digitPending(input: Electron.Input): boolean {
+    if (Date.now() - this.lastDigitAt > 1200) this.digits = 0;
+    const pending = this.digits > 0;
+    if (input.type === 'keyDown' && !input.meta && !input.control && !input.alt) {
+      if (/^[0-9]$/.test(input.key)) {
+        this.digits++;
+        this.lastDigitAt = Date.now();
+      } else if (input.key === 'Enter' || input.key === 'Escape' || input.key === ' ') {
+        this.digits = 0;
+      } else if (input.key === 'Backspace' && this.digits > 0) {
+        this.digits--;
+      }
+    }
+    return pending;
+  }
+
+  private onKey(role: WindowRole, event: Electron.Event, input: Electron.Input) {
+    if (this.phase !== 'running') return;
+    const pending = role === 'audience' ? this.digitPending(input) : false;
+    const action = showAction(role, input as KeyInput, pending);
+    if (action === 'pass') return;
+    event.preventDefault();
+    const last = Math.max(0, (this.state?.pageCount ?? 1) - 1);
+    switch (action) {
+      case 'next':
+        return this.command({ type: 'next' });
+      case 'prev':
+        return this.command({ type: 'prev' });
+      case 'first':
+        return this.command({ type: 'goto', index: 0 });
+      case 'last':
+        return this.command({ type: 'goto', index: last });
+      case 'black':
+        return this.command({ type: 'toggle-blackout', mode: 'black' });
+      case 'white':
+        return this.command({ type: 'toggle-blackout', mode: 'white' });
+      case 'swap':
+        return this.swap();
+      case 'toggle-presenter':
+        return this.togglePresenter();
+      case 'escape':
+        // Like the Player: Esc first lifts a blackout, then ends the show.
+        if (this.state?.blackout) return this.command({ type: 'toggle-blackout', mode: this.state.blackout });
+        return this.end();
+      default:
+        return;
+    }
+  }
+
+  swap() {
+    if (this.phase !== 'running') return;
+    if (displays().length >= 2) this.swapped = !this.swapped;
+    else this.singleView = this.singleView === 'audience' ? 'presenter' : 'audience';
+    this.applyLayout(true);
+  }
+
+  togglePresenter() {
+    if (this.phase !== 'running') return;
+    if (displays().length >= 2) this.presenterHidden = !this.presenterHidden;
+    else this.singleView = this.singleView === 'audience' ? 'presenter' : 'audience';
+    this.applyLayout(true);
+  }
+
+  private scheduleLayout() {
+    if (this.layoutTimer) clearTimeout(this.layoutTimer);
+    // Display changes arrive in bursts while macOS rearranges screens.
+    this.layoutTimer = setTimeout(() => {
+      this.layoutTimer = null;
+      if (this.phase === 'running') this.applyLayout(true);
+    }, 300);
+  }
+
+  private place(win: BrowserWindow, rect: Electron.Rectangle, onTop: boolean) {
+    if (win.isDestroyed()) return;
+    if (onTop) win.setAlwaysOnTop(true, 'screen-saver');
+    else win.setAlwaysOnTop(false);
+    win.setBounds(rect);
+  }
+
+  private applyLayout(visible: boolean) {
+    const deckBounds = this.host.deckWindow.isDestroyed() ? null : this.host.deckWindow.getBounds();
+    const layout = computeLayout(displays(), {
+      deckDisplayId: deckBounds ? screen.getDisplayMatching(deckBounds).id : null,
+      primaryId: screen.getPrimaryDisplay().id,
+      swapped: this.swapped,
+    });
+    if (!layout) return;
+    if (layout.kind === 'dual') {
+      this.place(this.audience, layout.audience.bounds, true);
+      this.place(this.presenter, layout.presenter.workArea, false);
+      if (!visible) return;
+      reveal(this.audience);
+      if (this.presenterHidden) this.presenter.hide();
+      else this.presenter.showInactive();
+      // Keys go to the Player, and its cursor hiding needs a focused window.
+      focus(this.audience);
+      return;
+    }
+    const { display } = layout;
+    const front = this.singleView === 'audience' ? this.audience : this.presenter;
+    const back = front === this.audience ? this.presenter : this.audience;
+    this.place(front, display.bounds, true);
+    this.place(back, display.bounds, false);
+    if (!visible) return;
+    back.hide();
+    reveal(front);
+    focus(front);
+  }
+
+  end(error?: string) {
+    if (this.phase === 'ended') return;
+    const wasRunning = this.phase === 'running';
+    this.phase = 'ended';
+    this.readyResolve?.();
+    if (this.layoutTimer) clearTimeout(this.layoutTimer);
+    if (this.blocker !== null && powerSaveBlocker.isStarted(this.blocker)) powerSaveBlocker.stop(this.blocker);
+    for (const c of this.cleanups.splice(0)) c();
+    for (const win of [this.audience, this.presenter]) if (!win.isDestroyed()) win.destroy();
+    const last = this.state ? { slideId: this.slideId, index: this.state.index } : null;
+    this.host.onEnded(wasRunning || !error ? last : null, error);
+  }
+}

@@ -1,0 +1,303 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain, Menu, type MenuItemConstructorOptions, screen, shell } from 'electron';
+import { DeckCache } from './cache';
+import { type AppContext, DeckSession } from './deck';
+import { assetPath, getRuntime } from './paths';
+import { killAllRuns } from './run';
+import type { Show } from './show';
+import { homeWorkArea, reveal, TEST } from './test-env';
+
+app.setName('OpenSlidePlayer');
+
+const sessions = new Set<DeckSession>();
+const owners = new Map<string, DeckSession>();
+let activeShow: Show | null = null;
+let welcome: BrowserWindow | null = null;
+let quitting = false;
+let readyToOpen = false;
+const pending: string[] = [];
+
+if (process.env.OSP_USER_DATA) app.setPath('userData', process.env.OSP_USER_DATA);
+const cache = new DeckCache(app.getPath('userData'));
+
+const ctx: AppContext = {
+  cache,
+  runtime: getRuntime,
+  shellHtml: assetPath('shell', 'index.html'),
+  shellPreload: assetPath('preload', 'shell.js'),
+  bridgePreload: assetPath('preload', 'bridge.js'),
+  claim(id, session) {
+    const owner = owners.get(id);
+    if (owner && owner !== session && sessions.has(owner)) return owner;
+    owners.set(id, session);
+    return session;
+  },
+  release(session) {
+    sessions.delete(session);
+    for (const [id, s] of owners) if (s === session) owners.delete(id);
+    refreshMenu();
+    if (sessions.size === 0 && !quitting) setTimeout(() => sessions.size === 0 && !quitting && showWelcome(), 0);
+  },
+  activeShow: () => activeShow,
+  setActiveShow(show) {
+    activeShow = show;
+    refreshMenu();
+  },
+};
+
+function openPath(p: string) {
+  if (!readyToOpen) {
+    pending.push(p);
+    return;
+  }
+  const session = new DeckSession(ctx);
+  sessions.add(session);
+  session.openPath(p);
+  welcome?.close();
+  refreshMenu();
+}
+
+function openCached(id: string) {
+  const owner = owners.get(id);
+  if (owner && sessions.has(owner)) {
+    owner.focus();
+    return;
+  }
+  const session = new DeckSession(ctx);
+  sessions.add(session);
+  session.openCached(id);
+  welcome?.close();
+}
+
+async function showOpenDialog(parent?: BrowserWindow) {
+  const options: Electron.OpenDialogOptions = {
+    title: 'Open Deck',
+    message: 'Choose an open-slide deck: a .zip file or a folder.',
+    properties: ['openFile', 'openDirectory'],
+    filters: [{ name: 'Deck', extensions: ['zip'] }],
+  };
+  const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+  if (!res.canceled) for (const p of res.filePaths) openPath(p);
+}
+
+function showWelcome() {
+  if (welcome && !welcome.isDestroyed()) {
+    reveal(welcome);
+    if (!TEST) welcome.focus();
+    return;
+  }
+  const work = homeWorkArea();
+  welcome = new BrowserWindow({
+    width: 720,
+    height: 560,
+    x: work.x + Math.round((work.width - 720) / 2),
+    y: work.y + Math.round((work.height - 560) / 2),
+    resizable: false,
+    fullscreenable: false,
+    show: false,
+    title: 'OpenSlidePlayer',
+    titleBarStyle: 'hiddenInset',
+    backgroundColor: '#111113',
+    webPreferences: { preload: ctx.shellPreload, sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  welcome.webContents.on('will-navigate', (e) => e.preventDefault());
+  welcome.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  void welcome.loadFile(ctx.shellHtml, { hash: 'welcome' });
+  welcome.once('ready-to-show', () => welcome && reveal(welcome));
+  welcome.on('closed', () => {
+    welcome = null;
+  });
+}
+
+function sessionFor(sender: Electron.WebContents): DeckSession | null {
+  for (const s of sessions) if (s.ownsContents(sender.id)) return s;
+  return null;
+}
+
+function focusedSession(): DeckSession | null {
+  for (const s of sessions) if (s.window.isFocused()) return s;
+  const owner = [...sessions].find((s) => s.busy);
+  return owner ?? null;
+}
+
+async function recentDecks() {
+  const list = await cache.list();
+  return list
+    .filter((m) => m.prepared)
+    .slice(0, 12)
+    .map((m) => ({ id: m.id, name: m.name, lastOpened: m.lastOpened, source: m.source }));
+}
+
+function anchorArg(arg: unknown): { x: number; y: number } | undefined {
+  const a = arg as { x?: unknown; y?: unknown } | null;
+  return typeof a?.x === 'number' && typeof a?.y === 'number' ? { x: a.x, y: a.y } : undefined;
+}
+
+ipcMain.handle('osp:shell', async (e, action: string, arg: unknown) => {
+  const session = sessionFor(e.sender);
+  switch (action) {
+    case 'play':
+      return session?.play(undefined, undefined, anchorArg(arg));
+    case 'switch-menu':
+      return session?.switchMenu(anchorArg(arg));
+    case 'show-notices':
+      return session?.showNotices();
+    case 'end-show':
+      return session?.endShow();
+    case 'copy-log':
+      return session?.copyLog();
+    case 'retry':
+      return session?.retry();
+    case 'dismiss-notices':
+      return session?.dismissNotices();
+    case 'open-dialog':
+      return showOpenDialog(BrowserWindow.fromWebContents(e.sender) ?? undefined);
+    case 'open-path':
+      if (typeof arg === 'string' && existsSync(arg)) openPath(arg);
+      return;
+    case 'open-recent':
+      if (typeof arg === 'string') openCached(arg);
+      return;
+    case 'forget-recent':
+      if (typeof arg === 'string' && !owners.has(arg)) await cache.remove(arg);
+      return recentDecks();
+    case 'recent':
+      return recentDecks();
+    case 'reveal-source':
+      if (typeof arg === 'string' && existsSync(arg)) shell.showItemInFolder(arg);
+      return;
+    default:
+      return;
+  }
+});
+
+async function clearCache() {
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    message: 'Delete all prepared decks?',
+    detail: 'Decks that are open stay. Other decks are prepared again the next time you open them, which can need the internet.',
+    buttons: ['Delete', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  });
+  if (response !== 0) return;
+  for (const meta of await cache.list()) if (!owners.has(meta.id)) await cache.remove(meta.id);
+  await cache.clearStaging();
+  welcome?.webContents.send('osp:recent-changed');
+}
+
+function refreshMenu() {
+  const showRunning = activeShow !== null;
+  const template: MenuItemConstructorOptions[] = [
+    { role: 'appMenu' },
+    {
+      label: 'File',
+      submenu: [
+        { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => void showOpenDialog() },
+        { label: 'Show Welcome Window', accelerator: 'Shift+CmdOrCtrl+1', click: () => showWelcome() },
+        { type: 'separator' },
+        { role: 'close' },
+        { type: 'separator' },
+        { label: 'Show Prepared Decks in Finder', click: () => void shell.openPath(cache.decksDir) },
+        { label: 'Delete Prepared Decks…', click: () => void clearCache() },
+      ],
+    },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Reload Deck', accelerator: 'CmdOrCtrl+R', click: () => focusedSession()?.reloadDeck() },
+        ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' } as MenuItemConstructorOptions]),
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Play',
+      submenu: [
+        {
+          label: 'Play Slideshow',
+          accelerator: 'Alt+CmdOrCtrl+P',
+          enabled: !showRunning,
+          click: () => void focusedSession()?.play(),
+        },
+        { label: 'End Show', enabled: showRunning, click: () => activeShow?.end() },
+        { type: 'separator' },
+        { label: 'Swap Displays (X)', enabled: showRunning, click: () => activeShow?.swap() },
+        { label: 'Show or Hide Presenter View (P)', enabled: showRunning, click: () => activeShow?.togglePresenter() },
+      ],
+    },
+    { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [{ label: 'open-slide Documentation', click: () => void shell.openExternal('https://open-slide.dev/docs') }],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// Read by the end-to-end tests through Playwright's main-process evaluate.
+if (TEST) {
+  (globalThis as Record<string, unknown>).__osp = {
+    sessions: () => [...sessions],
+    activeShow: () => activeShow,
+    welcome: () => welcome,
+    cache,
+    open: (p: string) => openPath(p),
+    openCached: (id: string) => openCached(id),
+  };
+}
+
+// Paths from `open -a`, Finder "Open With" and the Dock arrive here, also before ready.
+app.on('open-file', (e, p) => {
+  e.preventDefault();
+  openPath(p);
+});
+
+function argvPaths(argv: string[]): string[] {
+  // Skip the executable (and the app path in development).
+  return argv.slice(app.isPackaged ? 1 : 2).filter((a) => !a.startsWith('-') && path.isAbsolute(a) && existsSync(a));
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    const paths = argvPaths(argv);
+    for (const p of paths) openPath(p);
+    if (paths.length === 0 && sessions.size === 0) showWelcome();
+  });
+
+  app.whenReady().then(async () => {
+    await cache.clearStaging();
+    refreshMenu();
+    readyToOpen = true;
+    for (const p of [...pending.splice(0), ...argvPaths(process.argv)]) openPath(p);
+    if (sessions.size === 0) showWelcome();
+    const onDisplays = () => {
+      for (const s of sessions) s.updateDisplays();
+    };
+    screen.on('display-added', onDisplays);
+    screen.on('display-removed', onDisplays);
+  });
+}
+
+app.on('activate', () => {
+  if (sessions.size === 0 && BrowserWindow.getAllWindows().length === 0) showWelcome();
+});
+
+app.on('window-all-closed', () => {
+  // A Mac app stays open without windows; the Dock icon brings the welcome window back.
+});
+
+// Electron does not wait for async before-quit work, so quitting is held
+// until every owned process is gone, then started again.
+app.on('before-quit', (e) => {
+  if (quitting) return;
+  e.preventDefault();
+  quitting = true;
+  activeShow?.end();
+  const all = [...sessions];
+  void Promise.allSettled([...all.map((s) => s.dispose()), killAllRuns()]).then(() => app.quit());
+});

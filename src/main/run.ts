@@ -17,7 +17,13 @@ const live = new Set<RunHandle>();
 export function run(
   cmd: string,
   args: string[],
-  opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number; onOutput?: (text: string) => void },
+  opts: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    timeoutMs?: number;
+    onOutput?: (text: string) => void;
+    signal?: AbortSignal;
+  },
 ): RunHandle {
   const child = spawn(cmd, args, {
     cwd: opts.cwd,
@@ -55,6 +61,9 @@ export function run(
         kill();
       }, opts.timeoutMs)
     : undefined;
+
+  if (opts.signal?.aborted) kill();
+  opts.signal?.addEventListener('abort', kill, { once: true });
 
   const handle: RunHandle = {
     child,

@@ -23,35 +23,71 @@ export type ShowAction =
 
 export type WindowRole = 'audience' | 'presenter' | 'deck';
 
-const NEXT = new Set(['ArrowRight', 'ArrowDown', ' ', 'PageDown']);
-const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
+// Presentation clickers (Logitech, Kensington, generic USB/Bluetooth remotes)
+// are keyboards. They send what PowerPoint and Keynote understand:
+//   next: PageDown, →, ↓, Space, Return      back: PageUp, ←, ↑, Backspace
+//   black: B or .      white: W or ,          start: F5 / Shift+F5      stop: Esc
+const NEXT = new Set(['ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter', 'MediaTrackNext']);
+const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'MediaTrackPrevious']);
+
+export function normalizeKey(key: string): string {
+  return key.length === 1 ? key.toLowerCase() : key;
+}
 
 // Which keys OSP handles itself, per window, while a show runs. The audience
-// window runs open-slide's Player, which already handles navigation, blackout,
-// jump-to-page and overlays, so OSP only adds what spans windows there. The
+// window runs open-slide's Player, which already handles arrows, Space,
+// PageUp/PageDown, Home/End, B/W, Esc and typed page numbers, so OSP only adds
+// what spans windows and the clicker keys the Player does not know. The
 // presenter page handles arrows, Space, PageUp/PageDown and B/W itself.
-export function showAction(role: WindowRole, input: KeyInput): ShowAction {
+// `digitPending`: a page number is being typed in the Player, so Return and
+// Backspace belong to that.
+export function showAction(role: WindowRole, input: KeyInput, digitPending = false): ShowAction {
   if (input.type !== 'keyDown') return 'pass';
   if (input.meta || input.control || input.alt) return 'pass';
-  const key = input.key.length === 1 ? input.key.toLowerCase() : input.key;
+  const key = normalizeKey(input.key);
   const toggle = (a: ShowAction): ShowAction => (input.isAutoRepeat ? 'swallow' : a);
 
+  // A clicker's start/stop button sends F5 and Esc in turn; the show is already on.
+  if (key === 'F5') return 'swallow';
   if (key === 'x') return toggle('swap');
   if (key === 'p') return toggle('toggle-presenter');
-  // The Player uses Esc to close its overlays and blackout first, and leaves
-  // present mode on the last one; OSP ends the show when it sees that.
-  if (role === 'audience') return 'pass';
-  if (key === 'Escape') return toggle('escape');
+  if (key === '.') return toggle('black');
+  if (key === ',') return toggle('white');
 
+  if (role === 'audience') {
+    if (key === 'Enter') return digitPending ? 'pass' : 'next';
+    if (key === 'Backspace') return digitPending ? 'pass' : 'prev';
+    if (key === 'MediaTrackNext') return 'next';
+    if (key === 'MediaTrackPrevious') return 'prev';
+    // The Player uses Esc to close its overlays and blackout first, and leaves
+    // present mode on the last one; OSP ends the show when it sees that.
+    return 'pass';
+  }
+
+  if (key === 'Escape') return toggle('escape');
   if (key === 'Home') return 'first';
   if (key === 'End') return 'last';
-  if (role === 'presenter') return 'pass';
+  if (role === 'presenter') {
+    if (key === 'Enter' || key === 'MediaTrackNext') return 'next';
+    if (key === 'Backspace' || key === 'MediaTrackPrevious') return 'prev';
+    return 'pass';
+  }
 
   // Deck window: it is not presenting, so every key either drives the show
   // or is dropped (no editor, comment or agent panel during a talk).
   if (NEXT.has(key)) return 'next';
   if (PREV.has(key)) return 'prev';
-  if (key === 'b' || key === '.') return toggle('black');
+  if (key === 'b') return toggle('black');
   if (key === 'w') return toggle('white');
   return 'swallow';
+}
+
+// Keys that start a show from the deck window (no show running). F5 starts
+// at the first page like PowerPoint, Shift+F5 at the current one. ⌥⌘P is the
+// menu item and starts at the current page like Keynote.
+export function startAction(input: KeyInput): 'from-first' | 'from-current' | null {
+  if (input.type !== 'keyDown' || input.isAutoRepeat) return null;
+  if (input.meta || input.control || input.alt) return null;
+  if (input.key !== 'F5') return null;
+  return input.shift ? 'from-current' : 'from-first';
 }

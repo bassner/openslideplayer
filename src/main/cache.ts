@@ -20,6 +20,8 @@ export type DeckMeta = {
   lastOpened: number;
   trusted: boolean;
   port?: number;
+  // Route of the deck window when it was last used, e.g. /s/intro?p=4.
+  lastPath?: string;
   prepared?: PreparedInfo;
   notices: string[];
 };

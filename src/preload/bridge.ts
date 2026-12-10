@@ -62,6 +62,25 @@ function poll() {
 setInterval(poll, 250);
 window.addEventListener('DOMContentLoaded', poll);
 
+// Audience window only: no button may keep keyboard focus. Otherwise Space or
+// Return from a clicker both "click" the focused button and trigger the
+// Player's shortcut (two pages), and the button's tooltip shows on the
+// projector. Text fields in interactive slides keep their focus.
+function isTypingTarget(el: Element | null): boolean {
+  return el instanceof HTMLElement && (el.isContentEditable || el.matches('input, textarea, select'));
+}
+
+function releaseFocus() {
+  const el = document.activeElement;
+  if (el instanceof HTMLElement && el !== document.body && !isTypingTarget(el)) el.blur();
+}
+
+ipcRenderer.on('osp:audience', () => {
+  releaseFocus();
+  document.addEventListener('focusin', () => setTimeout(releaseFocus, 0), true);
+  document.addEventListener('pointerup', () => setTimeout(releaseFocus, 0), true);
+});
+
 ipcRenderer.on('osp:command', (_e, cmd: unknown) => {
   bind();
   channel?.postMessage(cmd);
