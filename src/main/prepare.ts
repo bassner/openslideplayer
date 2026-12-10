@@ -201,7 +201,35 @@ export function installEnv(rt: Runtime): NodeJS.ProcessEnv {
     npm_config_update_notifier: 'false',
     npm_config_fund: 'false',
     npm_config_audit: 'false',
+    // npm's defaults retry for minutes when the network is gone.
+    npm_config_fetch_retries: '2',
+    npm_config_fetch_retry_mintimeout: '2000',
+    npm_config_fetch_retry_maxtimeout: '10000',
+    // Test hook: point installs at a dead registry to simulate no internet.
+    ...(process.env.OSP_TEST === '1' && process.env.OSP_TEST_REGISTRY
+      ? { npm_config_registry: process.env.OSP_TEST_REGISTRY, COREPACK_NPM_REGISTRY: process.env.OSP_TEST_REGISTRY }
+      : {}),
   };
+}
+
+const OFFLINE_MESSAGE =
+  'This deck needs extra packages, and they could not be downloaded. Connect to the internet once; after that it opens offline.';
+
+function registryUrl(): string {
+  if (process.env.OSP_TEST === '1' && process.env.OSP_TEST_REGISTRY) return process.env.OSP_TEST_REGISTRY;
+  return 'https://registry.npmjs.org/';
+}
+
+// A quick check before an install, so "no internet" is reported in seconds
+// instead of after npm's retries. Only network failures count; any HTTP
+// answer means the registry is reachable.
+export async function registryReachable(url = registryUrl(), timeoutMs = 6000): Promise<boolean> {
+  try {
+    await fetch(new URL('-/ping', url), { signal: AbortSignal.timeout(timeoutMs) });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const OFFLINE_RE = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|getaddrinfo|network/i;
@@ -248,6 +276,11 @@ export async function prepareWorkspace(
   if (plan.missing.length) log(`The deck imports: ${plan.missing.join(', ')}\n`);
   if (plan.needsOwnCore) log(`The deck asks for @open-slide/core ${plan.wantedCore}; OpenSlidePlayer ships ${rt.coreVersion}, so the deck's own version is installed.\n`);
 
+  if (!(await registryReachable())) {
+    log('\nThe package registry cannot be reached.\n');
+    throw new PrepareError(OFFLINE_MESSAGE);
+  }
+
   let { pm, lockfile } = detectPackageManager(root);
   if (pm === 'bun') {
     notices.push('This deck uses bun. OpenSlidePlayer installed it with npm instead.');
@@ -259,9 +292,7 @@ export async function prepareWorkspace(
   let result = await runInstall(rt, root, pm, lockfile !== null, log, signal);
   if (signal?.aborted) throw new PrepareError('Cancelled.');
   if (!result.ok && result.offline) {
-    throw new PrepareError(
-      'This deck needs extra packages, and they could not be downloaded. Connect to the internet once; after that it opens offline.',
-    );
+    throw new PrepareError(OFFLINE_MESSAGE);
   }
   if (!result.ok && lockfile) {
     log(`\nInstall with ${lockfile} failed. Trying once more without it.\n`);
@@ -273,9 +304,7 @@ export async function prepareWorkspace(
   }
   if (!result.ok) {
     throw new PrepareError(
-      result.offline
-        ? 'This deck needs extra packages, and they could not be downloaded. Connect to the internet once; after that it opens offline.'
-        : `Installing the deck's packages with ${pm} failed.`,
+      result.offline ? OFFLINE_MESSAGE : `Installing the deck's packages with ${pm} failed.`,
     );
   }
 

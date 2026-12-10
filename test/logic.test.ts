@@ -1,0 +1,176 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { type KeyInput, showAction, startAction } from '../src/main/keys';
+import { computeLayout, type DisplayInfo } from '../src/main/layout';
+import { detectPackageManager, importedPackages, planInstall, sanitizeWorkspace } from '../src/main/prepare';
+
+const tmp = () => mkdtempSync(path.join(tmpdir(), 'osp-test-'));
+
+function workspace(pkg: object, files: Record<string, string> = {}): string {
+  const dir = tmp();
+  writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg));
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), text);
+  }
+  return dir;
+}
+
+describe('importedPackages', () => {
+  it('finds runtime imports and ignores relative, alias and type-only imports', () => {
+    const src = `
+      import React from 'react';
+      import { Step } from '@open-slide/core';
+      import confetti from 'canvas-confetti';
+      import type { Foo } from 'csstype';
+      import logo from '@assets/logo.svg';
+      import { x } from './local';
+      import '@fontsource/inter/400.css';
+      const lazy = () => import('three/addons/x.js');
+    `;
+    expect(importedPackages(src).sort()).toEqual(
+      ['@fontsource/inter', '@open-slide/core', 'canvas-confetti', 'react', 'three'].sort(),
+    );
+  });
+});
+
+describe('planInstall', () => {
+  const core = '2.6.0';
+  it('needs no install for a plain deck, even with tooling in devDependencies', () => {
+    const dir = workspace(
+      { dependencies: { '@open-slide/core': '^2.6.0', react: '^19' }, devDependencies: { typescript: '^5', '@types/react': '^19' } },
+      { 'slides/a/index.tsx': "import { Step } from '@open-slide/core';\nexport default [];" },
+    );
+    expect(planInstall(dir, core)).toMatchObject({ needed: false, needsOwnCore: false });
+  });
+  it('installs when slides import an extra package', () => {
+    const dir = workspace(
+      { dependencies: { '@open-slide/core': '^2.6.0', 'canvas-confetti': '^1' } },
+      { 'slides/a/index.tsx': "import c from 'canvas-confetti';\nexport default [];" },
+    );
+    expect(planInstall(dir, core)).toMatchObject({ needed: true, missing: ['canvas-confetti'] });
+  });
+  it('uses the deck’s own core when its range excludes the bundled one', () => {
+    expect(planInstall(workspace({ dependencies: { '@open-slide/core': '2.5.0' } }), core).needsOwnCore).toBe(true);
+    expect(planInstall(workspace({ dependencies: { '@open-slide/core': '^1.4.0' } }), core).needsOwnCore).toBe(true);
+    expect(planInstall(workspace({ dependencies: { '@open-slide/core': '^2.1.0' } }), core).needsOwnCore).toBe(false);
+    expect(planInstall(workspace({ dependencies: { '@open-slide/core': 'workspace:*' } }), core).needsOwnCore).toBe(false);
+  });
+});
+
+describe('detectPackageManager', () => {
+  it('follows the lockfile, then packageManager, then npm', () => {
+    expect(detectPackageManager(workspace({ packageManager: 'yarn@4.1.0' }, { 'pnpm-lock.yaml': '' }))).toEqual({
+      pm: 'pnpm',
+      lockfile: 'pnpm-lock.yaml',
+    });
+    expect(detectPackageManager(workspace({ packageManager: 'pnpm@10.0.0' }))).toEqual({ pm: 'pnpm', lockfile: null });
+    expect(detectPackageManager(workspace({}, { 'bun.lock': '' }))).toEqual({ pm: 'bun', lockfile: 'bun.lock' });
+    expect(detectPackageManager(workspace({}))).toEqual({ pm: 'npm', lockfile: null });
+  });
+});
+
+describe('sanitizeWorkspace', () => {
+  it('removes a leftover vite dependency and switches Yarn PnP to node_modules', async () => {
+    const dir = workspace({ devDependencies: { vite: '^5' } }, { '.yarnrc.yml': 'nodeLinker: pnp\n', '.pnp.cjs': '' });
+    const notes = await sanitizeWorkspace(dir);
+    expect(notes.length).toBe(2);
+    expect(JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).devDependencies).toEqual({});
+    expect(readFileSync(path.join(dir, '.yarnrc.yml'), 'utf8')).toMatch(/^nodeLinker: node-modules$/m);
+  });
+});
+
+const d = (id: number, internal: boolean, x: number, w = 1920, h = 1080): DisplayInfo => ({
+  id,
+  internal,
+  bounds: { x, y: 0, width: w, height: h },
+  workArea: { x, y: 25, width: w, height: h - 25 },
+});
+
+describe('computeLayout', () => {
+  const laptop = d(1, true, 0, 1512, 982);
+  const projector = d(2, false, 1512);
+  it('puts slides on the external display and the presenter on the laptop', () => {
+    expect(computeLayout([laptop, projector], { deckDisplayId: 1, primaryId: 1, swapped: false })).toMatchObject({
+      kind: 'dual',
+      audience: { id: 2 },
+      presenter: { id: 1 },
+    });
+  });
+  it('swaps', () => {
+    expect(computeLayout([laptop, projector], { deckDisplayId: 1, primaryId: 1, swapped: true })).toMatchObject({
+      audience: { id: 1 },
+      presenter: { id: 2 },
+    });
+  });
+  it('uses the deck window’s display as presenter when the laptop is closed', () => {
+    const a = d(3, false, 0);
+    const b = d(4, false, 1920, 3840, 2160);
+    expect(computeLayout([a, b], { deckDisplayId: 3, primaryId: 4, swapped: false })).toMatchObject({
+      audience: { id: 4 },
+      presenter: { id: 3 },
+    });
+  });
+  it('falls back to one display', () => {
+    expect(computeLayout([laptop], { deckDisplayId: 1, primaryId: 1, swapped: false })).toMatchObject({ kind: 'single' });
+    expect(computeLayout([], { deckDisplayId: null, primaryId: null, swapped: false })).toBeNull();
+  });
+});
+
+const k = (key: string, extra: Partial<KeyInput> = {}): KeyInput => ({
+  type: 'keyDown',
+  key,
+  alt: false,
+  control: false,
+  meta: false,
+  shift: false,
+  isAutoRepeat: false,
+  ...extra,
+});
+
+describe('keys', () => {
+  it('lets the Player handle its own keys in the audience window', () => {
+    for (const key of ['ArrowRight', 'ArrowLeft', ' ', 'PageDown', 'PageUp', 'Home', 'End', 'b', 'w', 'Escape', '3'])
+      expect(showAction('audience', k(key))).toBe('pass');
+  });
+  it('maps clicker keys the Player does not know', () => {
+    expect(showAction('audience', k('Enter'))).toBe('next');
+    expect(showAction('audience', k('Backspace'))).toBe('prev');
+    expect(showAction('audience', k('.'))).toBe('black');
+    expect(showAction('audience', k(','))).toBe('white');
+    expect(showAction('audience', k('F5'))).toBe('swallow');
+  });
+  it('keeps Return and Backspace for a typed page number', () => {
+    expect(showAction('audience', k('Enter'), true)).toBe('pass');
+    expect(showAction('audience', k('Backspace'), true)).toBe('pass');
+  });
+  it('handles swap, presenter and escape from every window', () => {
+    for (const role of ['audience', 'presenter', 'deck'] as const) {
+      expect(showAction(role, k('x'))).toBe('swap');
+      expect(showAction(role, k('X'))).toBe('swap');
+      expect(showAction(role, k('p'))).toBe('toggle-presenter');
+    }
+    expect(showAction('presenter', k('Escape'))).toBe('escape');
+    expect(showAction('deck', k('Escape'))).toBe('escape');
+    expect(showAction('presenter', k('Home'))).toBe('first');
+    expect(showAction('presenter', k('End'))).toBe('last');
+  });
+  it('drives the show from the deck window and swallows editor shortcuts there', () => {
+    expect(showAction('deck', k('PageDown'))).toBe('next');
+    expect(showAction('deck', k('Backspace'))).toBe('prev');
+    expect(showAction('deck', k('b'))).toBe('black');
+    for (const key of ['a', 'c', 'd', 'e', 'i', 'v', 'o', 'f']) expect(showAction('deck', k(key))).toBe('swallow');
+  });
+  it('leaves modifier shortcuts to the menu and ignores repeated toggles', () => {
+    expect(showAction('deck', k('p', { meta: true, alt: true }))).toBe('pass');
+    expect(showAction('audience', k('x', { isAutoRepeat: true }))).toBe('swallow');
+  });
+  it('starts a show with F5 like PowerPoint', () => {
+    expect(startAction(k('F5'))).toBe('from-first');
+    expect(startAction(k('F5', { shift: true }))).toBe('from-current');
+    expect(startAction(k('F5', { isAutoRepeat: true }))).toBeNull();
+    expect(startAction(k('p'))).toBeNull();
+  });
+});
