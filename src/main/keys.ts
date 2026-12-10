@@ -18,6 +18,7 @@ export type ShowAction =
   | 'swap'
   | 'toggle-presenter'
   | 'escape'
+  | 'forward'
   | 'swallow'
   | 'pass';
 
@@ -29,6 +30,8 @@ export type WindowRole = 'audience' | 'presenter' | 'deck';
 //   black: B or .      white: W or ,          start: F5 / Shift+F5      stop: Esc
 const NEXT = new Set(['ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter', 'MediaTrackNext']);
 const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'MediaTrackPrevious']);
+
+const EDITOR_KEYS = new Set(['c', 'e', 'i']);
 
 export function normalizeKey(key: string): string {
   return key.length === 1 ? key.toLowerCase() : key;
@@ -53,6 +56,10 @@ export function showAction(role: WindowRole, input: KeyInput, digitPending = fal
   if (key === 'p') return toggle('toggle-presenter');
   if (key === '.') return toggle('black');
   if (key === ',') return toggle('white');
+  // open-slide's editor listens even in present mode: I opens its panel, C
+  // comment mode, E edit mode, and then the slides stop reacting to keys.
+  // (Its V only switches back to preview, so decks may use V.)
+  if (EDITOR_KEYS.has(key)) return 'swallow';
 
   if (role === 'audience') {
     if (key === 'Enter') return digitPending ? 'pass' : 'next';
@@ -64,12 +71,18 @@ export function showAction(role: WindowRole, input: KeyInput, digitPending = fal
     return 'pass';
   }
 
+  // Decks can have keys of their own, like V for a backup video. They listen in
+  // the audience window, so plain letter keys pressed in the presenter or deck
+  // window are sent there (except the ones that drive the show).
+  const deckKey = /^[a-z]$/.test(key) && key !== 'b' && key !== 'w';
+
   if (key === 'Escape') return toggle('escape');
   if (key === 'Home') return 'first';
   if (key === 'End') return 'last';
   if (role === 'presenter') {
     if (key === 'Enter' || key === 'MediaTrackNext') return 'next';
     if (key === 'Backspace' || key === 'MediaTrackPrevious') return 'prev';
+    if (deckKey) return toggle('forward');
     return 'pass';
   }
 
@@ -79,6 +92,7 @@ export function showAction(role: WindowRole, input: KeyInput, digitPending = fal
   if (PREV.has(key)) return 'prev';
   if (key === 'b') return toggle('black');
   if (key === 'w') return toggle('white');
+  if (deckKey) return toggle('forward');
   return 'swallow';
 }
 

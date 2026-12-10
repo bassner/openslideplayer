@@ -69,6 +69,16 @@ export class Show {
       win.on('closed', () => this.end());
       win.webContents.on('render-process-gone', () => this.end('The show window stopped unexpectedly.'));
     }
+    // Only the audience plays sound. The presenter's slide previews and the deck
+    // window behind the show would otherwise play a video slide's audio again.
+    this.presenter.webContents.setAudioMuted(true);
+    for (const wc of host.deckContents()) {
+      if (wc.isAudioMuted()) continue;
+      wc.setAudioMuted(true);
+      this.cleanups.push(() => {
+        if (!wc.isDestroyed()) wc.setAudioMuted(false);
+      });
+    }
     this.cleanups.push(onBridge(this.audience.webContents, (m) => this.onAudience(m)));
     this.cleanups.push(onBridge(this.presenter.webContents, (m) => this.onPresenter(m)));
   }
@@ -84,26 +94,41 @@ export class Show {
     const ready = new Promise<void>((resolve) => {
       this.readyResolve = resolve;
     });
-    await Promise.all([
-      this.audience.loadURL(`${origin}/s/${id}?p=${this.startIndex + 1}`),
-      this.presenter.loadURL(`${origin}/s/${id}/presenter`),
-    ]).catch(() => {});
-    if (!this.running) return;
+    // The deadline covers loading too, so a stalled page cannot leave Play on "Starting…".
+    let loadError: string | null = null;
+    const loadFailed = (err: unknown) => {
+      if (!/ERR_ABORTED/.test(String((err as Error)?.message ?? err))) loadError = String((err as Error)?.message ?? err);
+    };
+    this.audience.loadURL(`${origin}/s/${id}?p=${this.startIndex + 1}`).catch(loadFailed);
+    this.presenter.loadURL(`${origin}/s/${id}/presenter`).catch(loadFailed);
     // Keeps Player controls from holding keyboard focus (see bridge.ts).
-    this.audience.webContents.send('osp:audience');
+    this.audience.webContents.on('dom-ready', () => this.audience.webContents.send('osp:audience'));
 
     // open-slide has no URL that starts present mode; its Return shortcut does
     // (slide.tsx). Repeat until the Player is mounted; Return does nothing in
     // the Player itself, so extra presses are harmless.
     const keyTimer = setInterval(() => {
-      if (this.present.active || !this.running) return;
+      if (this.present.active || !this.running || this.audience.webContents.isLoading()) return;
       this.audience.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
       this.audience.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
     }, START_KEY_INTERVAL_MS);
+    const failed = new Promise<'failed'>((resolve) => {
+      const check = setInterval(() => {
+        if (loadError || !this.running) {
+          clearInterval(check);
+          resolve('failed');
+        }
+      }, 200);
+      void ready.then(() => clearInterval(check));
+    });
     const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), READY_TIMEOUT_MS));
-    const result = await Promise.race([ready.then(() => 'ready' as const), timeout]);
+    const result = await Promise.race([ready.then(() => 'ready' as const), timeout, failed]);
     clearInterval(keyTimer);
     if (!this.running) return;
+    if (result === 'failed') {
+      this.end(`The slides could not be loaded (${loadError}).`);
+      return;
+    }
     if (result === 'timeout') {
       this.end('The slides did not start within 20 seconds.');
       return;
@@ -139,7 +164,9 @@ export class Show {
   }
 
   private onAudience(msg: BridgeMsg) {
-    if (msg.kind === 'state') {
+    if (msg.kind === 'typing') {
+      this.typing.audience = msg.active;
+    } else if (msg.kind === 'state') {
       this.state = msg.state;
       this.slideId = msg.slideId;
       this.checkReady();
@@ -155,9 +182,13 @@ export class Show {
     }
   }
 
-  private onPresenter(_msg: BridgeMsg) {
+  // Per window: a text field or menu has the keys (see bridge.ts).
+  private typing = { audience: false, presenter: false, deck: false };
+
+  private onPresenter(msg: BridgeMsg) {
     // The presenter page sends its own commands on open-slide's channel; the
     // audience bridge reports the resulting state.
+    if (msg.kind === 'typing') this.typing.presenter = msg.active;
   }
 
   command(cmd: Record<string, unknown>) {
@@ -187,6 +218,7 @@ export class Show {
 
   private onKey(role: WindowRole, event: Electron.Event, input: Electron.Input) {
     if (this.phase !== 'running') return;
+    if (role !== 'deck' && this.typing[role]) return;
     const pending = role === 'audience' ? this.digitPending(input) : false;
     const action = showAction(role, input as KeyInput, pending);
     if (action === 'pass') return;
@@ -209,6 +241,8 @@ export class Show {
         return this.swap();
       case 'toggle-presenter':
         return this.togglePresenter();
+      case 'forward':
+        return this.forwardKey(input);
       case 'escape':
         // Like the Player: Esc first lifts a blackout, then ends the show.
         if (this.state?.blackout) return this.command({ type: 'toggle-blackout', mode: this.state.blackout });
@@ -216,6 +250,16 @@ export class Show {
       default:
         return;
     }
+  }
+
+  // Replays a key in the audience window, where the deck's own key handlers run.
+  private forwardKey(input: Electron.Input) {
+    const wc = this.audience.webContents;
+    if (wc.isDestroyed() || this.typing.audience) return;
+    const modifiers: ('shift')[] = input.shift ? ['shift'] : [];
+    wc.sendInputEvent({ type: 'keyDown', keyCode: input.key, modifiers });
+    wc.sendInputEvent({ type: 'char', keyCode: input.key, modifiers });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: input.key, modifiers });
   }
 
   swap() {

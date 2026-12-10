@@ -6,6 +6,7 @@ import { type BridgeMsg, onBridge, type PresenterState } from './bridge-hub';
 import { type DeckCache, type DeckMeta, hashFile, hashWorkspace, removeRootCaches } from './cache';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
 import { copyFolder, extractZip, IntakeError, inputKind } from './intake';
+import { askForLocalNetwork, deckLanHosts } from './lan';
 import { PrepareError, prepareWorkspace, type Runtime } from './prepare';
 import { applyContentPolicy, contentWebPreferences, deckSession } from './security';
 import { coreBinFor, DeckServer } from './server';
@@ -75,9 +76,20 @@ export class DeckSession {
   private workspace: string | null = null;
   private origin = '';
   private logText = '';
+  // When Vite last rebuilt its dependencies, and when the deck page last
+  // finished loading. See settle().
+  private optimizedAt = 0;
+  private pageLoadedAt = 0;
   private closed = false;
   private openToken = 0;
   private abort: AbortController | null = null;
+  private running: Promise<void> = Promise.resolve();
+  private disposedResolve: () => void = () => {};
+  // Resolves when this window's install and server are gone.
+  readonly disposed = new Promise<void>((resolve) => {
+    this.disposedResolve = resolve;
+  });
+  private liveIntake = () => !this.closed;
   private lastInput: { kind: 'path'; path: string } | { kind: 'cached'; id: string } | null = null;
   private route: { slideId: string | null; path: string } = { slideId: null, path: '/' };
   private deckState: PresenterState | null = null;
@@ -135,6 +147,21 @@ export class DeckSession {
     return this.deckId;
   }
 
+  get closing(): boolean {
+    return this.closed;
+  }
+
+  // Claims the deck for this window. A window that is still closing keeps its
+  // claim until it has cleaned up; then this one takes over.
+  private async claimDeck(id: string): Promise<DeckSession> {
+    let owner = this.ctx.claim(id, this);
+    while (owner !== this && owner.closing) {
+      await owner.disposed;
+      owner = this.ctx.claim(id, this);
+    }
+    return owner;
+  }
+
   get webContents() {
     return this.shell.webContents;
   }
@@ -143,7 +170,12 @@ export class DeckSession {
     return this.shell.webContents.id === id;
   }
 
+  ownsDeckPage(id: number): boolean {
+    return this.content?.webContents.id === id;
+  }
+
   focus() {
+    if (this.window.isDestroyed()) return;
     if (this.window.isMinimized()) this.window.restore();
     reveal(this.window);
     focus(this.window);
@@ -191,12 +223,12 @@ export class DeckSession {
 
   openPath(input: string) {
     this.lastInput = { kind: 'path', path: input };
-    void this.run(() => this.intake(input));
+    this.running = this.run(() => this.intake(input));
   }
 
   openCached(id: string) {
     this.lastInput = { kind: 'cached', id };
-    void this.run(async () => id);
+    this.running = this.run(async () => id);
   }
 
   retry() {
@@ -219,7 +251,7 @@ export class DeckSession {
     try {
       const id = await resolveId();
       if (!id || !live()) return;
-      const owner = this.ctx.claim(id, this);
+      const owner = await this.claimDeck(id);
       if (owner !== this) {
         owner.focus();
         this.window.close();
@@ -289,11 +321,21 @@ export class DeckSession {
         }
         root = roots[response] as string;
       }
+      if (!this.liveIntake()) return null;
       if (root !== staging) this.log(`Deck found in ${path.relative(staging, root)}\n`);
       await removeRootCaches(root);
       this.step('Checking for changes…');
       const id = await hashWorkspace(root);
-      if (zipKey) await cache.setAlias(zipKey, id);
+      // Claim the deck before touching its cache folder: a second open of the
+      // same deck (also while it is still preparing) just focuses this window.
+      const owner = await this.claimDeck(id);
+      if (owner !== this) {
+        owner.focus();
+        this.window.close();
+        return null;
+      }
+      // A zip with several decks keeps asking which one, so only single-deck zips get the shortcut.
+      if (zipKey && roots.length === 1) await cache.setAlias(zipKey, id);
       if (!cache.isReady(id)) {
         await cache.adopt(root, id);
         const name = workspaceName(cache.workspaceDir(id), baseName);
@@ -362,6 +404,12 @@ export class DeckSession {
     }
     await cache.updateMeta(id, { lastOpened: Date.now() });
 
+    const lan = deckLanHosts(workspace);
+    if (lan.length > 0) {
+      this.log(`The deck connects to devices on your network (${lan.join(', ')}). macOS may ask once to allow that.\n`);
+      void askForLocalNetwork();
+    }
+
     this.step('Starting open-slide…');
     const core = meta.prepared?.core ?? 'bundled';
     const server = new DeckServer({
@@ -370,7 +418,10 @@ export class DeckSession {
       coreBin: coreBinFor(workspace, core, rt.coreBin),
       cacheDir: cache.viteCacheDir(id),
       preferredPort: meta.port,
-      onLog: this.log,
+      onLog: (text) => {
+        if (/dependenc(?:y|ies) optimized|dependencies changed|optimizing dependencies/i.test(text)) this.optimizedAt = Date.now();
+        this.log(text);
+      },
       onCrash: (reason) => {
         if (this.closed || this.server !== server) return;
         this.ctx.activeShow()?.end();
@@ -394,7 +445,14 @@ export class DeckSession {
     const resumable = lastSlide && presentations.some((p) => encodeURIComponent(p.id) === lastSlide);
     const start = resumable ? (meta.lastPath as string) : only ? `/s/${encodeURIComponent(only.id)}` : '/';
     this.step('Loading the deck…');
-    await this.content?.webContents.loadURL(`${url}${start}`).catch(() => {});
+    try {
+      await this.content?.webContents.loadURL(`${url}${start}`);
+    } catch (err) {
+      // ERR_ABORTED: Vite reloads the page once after optimizing dependencies.
+      if (!/ERR_ABORTED/.test((err as Error).message)) {
+        throw new PrepareError(`The deck page could not be loaded (${(err as Error).message}).`);
+      }
+    }
     if (!live()) return;
     this.set({ mode: 'ready', notices: meta.notices, presentations, step: '' });
     this.content?.webContents.focus();
@@ -409,9 +467,12 @@ export class DeckSession {
     this.window.contentView.addChildView(view);
     applyContentPolicy(view.webContents, {
       origin: () => this.origin,
-      onPresenterRequest: () => this.handOff(),
+      onPresenterRequest: () => this.handOff('popup'),
     });
     onBridge(view.webContents, (msg) => this.onDeckBridge(msg));
+    view.webContents.on('did-stop-loading', () => {
+      this.pageLoadedAt = Date.now();
+    });
     this.watchStartKeys(view.webContents);
     view.webContents.on('render-process-gone', () => {
       if (this.closed) return;
@@ -428,43 +489,62 @@ export class DeckSession {
       this.saveRoute(msg.path);
     } else if (msg.kind === 'state') {
       this.deckState = msg.state;
-    } else if (msg.kind === 'present' && msg.active && !this.ctx.activeShow()) {
+    } else if (msg.kind === 'present' && msg.active) {
       // open-slide's own Present button (or F, Enter, P) started present mode
-      // inside the deck window: hand it over to the real show.
-      this.handOff();
+      // inside the deck window. Only OSP's audience window may run a Player:
+      // hand over to a show, or leave if one already runs.
+      if (this.ctx.activeShow()) this.exitDeckPlayer();
+      else this.handOff('present');
     }
   }
 
-  private handOff() {
-    if (this.handoff || this.ctx.activeShow()) return;
-    this.handoff = true;
+  private exitDeckPlayer() {
     const contents = this.content?.webContents;
-    if (!contents) {
-      this.handoff = false;
-      return;
-    }
+    if (!contents || contents.isDestroyed()) return;
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  }
+
+  // `popup`: open-slide asked for its presenter window (P), and its Player
+  // mounts only after a ~400 ms curtain. `present`: the Player is on screen.
+  // Either way the show starts only after the deck page's Player has come and
+  // gone, so two Players never share open-slide's presenter channel.
+  private handOff(reason: 'popup' | 'present') {
+    if (this.handoff || this.ctx.activeShow()) return;
+    const contents = this.content?.webContents;
+    if (!contents) return;
+    this.handoff = true;
     const slideId = this.route.slideId;
-    let waited = 0;
-    const exit = () => {
-      contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-      contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-    };
-    exit();
-    // Start only after the deck page's own Player is gone, so two Players
-    // never share open-slide's presenter channel.
-    const check = setInterval(async () => {
-      waited += 150;
-      const active = await contents
+    const startedAt = Date.now();
+    let seen = reason === 'present';
+    let lastEscape = 0;
+    const isActive = () =>
+      contents
         .executeJavaScript('document.querySelector("[data-osd-chrome]") !== null', true)
-        .catch(() => false);
-      if (active && waited < 4000) {
-        if (waited % 900 === 0) exit();
+        .catch(() => false) as Promise<boolean>;
+    const tick = async () => {
+      if (this.closed || contents.isDestroyed()) {
+        this.handoff = false;
         return;
       }
-      clearInterval(check);
+      const active = await isActive();
+      const elapsed = Date.now() - startedAt;
+      if (active) {
+        seen = true;
+        if (Date.now() - lastEscape > 800) {
+          lastEscape = Date.now();
+          this.exitDeckPlayer();
+        }
+      }
+      const waitingForMount = !seen && elapsed < 2500;
+      if ((active || waitingForMount) && elapsed < 6000) {
+        setTimeout(() => void tick(), 120);
+        return;
+      }
       this.handoff = false;
       if (!active && slideId) void this.play(slideId, this.deckState?.index);
-    }, 150);
+    };
+    void tick();
   }
 
   private routeTimer: NodeJS.Timeout | null = null;
@@ -532,7 +612,7 @@ export class DeckSession {
   async play(slideId?: string, index?: number, anchor?: { x: number; y: number }) {
     if (this.state.mode !== 'ready' || !this.deckId || !this.content) return;
     const existing = this.ctx.activeShow();
-    if (existing) return;
+    if (existing || this.state.show === 'starting') return;
     const id = slideId ?? this.route.slideId ?? (this.state.presentations.length === 1 ? this.state.presentations[0]?.id : null);
     if (!id) {
       this.presentationMenu(anchor, (picked) => void this.play(picked, 0), 'Play which presentation?');
@@ -542,6 +622,12 @@ export class DeckSession {
     if (index === undefined && this.route.slideId === id) {
       const p = Number(new URL(this.route.path, 'http://x').searchParams.get('p') ?? '1');
       if (Number.isFinite(p) && p >= 1) startIndex = p - 1;
+    }
+    this.set({ show: 'starting', showError: null });
+    await this.settle();
+    if (this.closed || this.state.mode !== 'ready' || !this.deckId || this.ctx.activeShow()) {
+      this.set({ show: 'idle' });
+      return;
     }
     const content = this.content;
     const show = new Show(
@@ -561,6 +647,22 @@ export class DeckSession {
     this.set({ show: 'starting', showError: null });
     await show.start();
     if (show.running) this.set({ show: 'running' });
+  }
+
+  // The first time a deck runs, Vite finds the deck's imports late, rebuilds
+  // its dependencies and reloads every page. Show windows that load during
+  // that second can mix old and new modules (React then fails in the
+  // presenter view). So a show starts only once the deck page has loaded and
+  // Vite has been quiet for a moment. Usually this waits not at all.
+  private async settle() {
+    const until = Date.now() + 10_000;
+    while (Date.now() < until && !this.closed) {
+      const wc = this.content?.webContents;
+      const loading = !wc || wc.isDestroyed() || wc.isLoading();
+      const now = Date.now();
+      if (!loading && now - this.optimizedAt > 1500 && now - this.pageLoadedAt > 1000) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
   }
 
   endShow() {
@@ -603,10 +705,14 @@ export class DeckSession {
     this.abort?.abort();
     const show = this.ctx.activeShow();
     if (show && this.deckId && this.ownsShow()) show.end();
-    this.ctx.release(this);
+    // Keep the claim on the deck until its install and server are really
+    // gone, so reopening it right away cannot replace files still in use.
+    await Promise.race([this.running, new Promise((r) => setTimeout(r, 8000))]);
     const server = this.server;
     this.server = null;
     await server?.stop();
+    this.ctx.release(this);
+    this.disposedResolve();
     if (!this.shell.webContents.isDestroyed()) this.shell.webContents.close();
     if (this.content && !this.content.webContents.isDestroyed()) this.content.webContents.close();
   }

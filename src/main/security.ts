@@ -24,7 +24,11 @@ export function deckSession(deckId: string): Session {
   const ses = session.fromPartition(`persist:osp-${deckId}`);
   if (!configured.has(ses)) {
     configured.add(ses);
-    ses.setPermissionRequestHandler((_wc, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
+    ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+      const allowed = ALLOWED_PERMISSIONS.has(permission);
+      if (!allowed) console.log(`[osp] denied permission "${permission}" for ${details.requestingUrl}`);
+      callback(allowed);
+    });
     ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
   }
   return ses;
@@ -55,7 +59,11 @@ export function applyContentPolicy(contents: WebContents, policy: ContentPolicy)
     if (isHttpUrl(url)) void shell.openExternal(url);
   };
   contents.on('will-navigate', (e) => guard(e, e.url));
-  contents.on('will-redirect', (e) => guard(e, e.url));
+  // Also fires for iframes: a deck may embed other sites (a video, a live demo)
+  // and those may redirect. Only the deck page itself must stay local.
+  contents.on('will-redirect', (e) => {
+    if (e.isMainFrame) guard(e, e.url);
+  });
   contents.on('will-attach-webview', (e) => e.preventDefault());
   contents.setWindowOpenHandler(({ url }) => {
     if (sameOrigin(url, policy.origin())) {
@@ -77,4 +85,6 @@ export const contentWebPreferences = (preload: string, ses: Session): Electron.W
   webviewTag: false,
   spellcheck: false,
   backgroundThrottling: false,
+  // Video slides start with sound, like in Keynote.
+  autoplayPolicy: 'no-user-gesture-required',
 });

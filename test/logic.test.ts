@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type KeyInput, showAction, startAction } from '../src/main/keys';
+import { isLanIPv4, lanHosts } from '../src/main/lan';
 import { computeLayout, type DisplayInfo } from '../src/main/layout';
 import { detectPackageManager, importedPackages, planInstall, sanitizeWorkspace } from '../src/main/prepare';
 
@@ -49,6 +50,17 @@ describe('planInstall', () => {
     const dir = workspace(
       { dependencies: { '@open-slide/core': '^2.6.0', 'canvas-confetti': '^1' } },
       { 'slides/a/index.tsx': "import c from 'canvas-confetti';\nexport default [];" },
+    );
+    expect(planInstall(dir, core)).toMatchObject({ needed: true, missing: ['canvas-confetti'] });
+  });
+  it('finds imports in shared component folders, not only in slides', () => {
+    const dir = workspace(
+      { dependencies: { '@open-slide/core': '^2.6.0', 'canvas-confetti': '^1' } },
+      {
+        'slides/a/index.tsx': "import { Fire } from '../../components/fire';\nexport default [];",
+        'components/fire.ts': "import confetti from 'canvas-confetti';\nexport const Fire = confetti;",
+        'node_modules/x/index.js': "import 'should-not-count';",
+      },
     );
     expect(planInstall(dir, core)).toMatchObject({ needed: true, missing: ['canvas-confetti'] });
   });
@@ -157,11 +169,24 @@ describe('keys', () => {
     expect(showAction('presenter', k('Home'))).toBe('first');
     expect(showAction('presenter', k('End'))).toBe('last');
   });
-  it('drives the show from the deck window and swallows editor shortcuts there', () => {
+  it('drives the show from the deck window; letters go to the audience instead of the editor', () => {
     expect(showAction('deck', k('PageDown'))).toBe('next');
     expect(showAction('deck', k('Backspace'))).toBe('prev');
     expect(showAction('deck', k('b'))).toBe('black');
-    for (const key of ['a', 'c', 'd', 'e', 'i', 'v', 'o', 'f']) expect(showAction('deck', k(key))).toBe('swallow');
+    for (const key of ['a', 'd', 'v', 'V', 'o', 'f']) expect(showAction('deck', k(key))).toBe('forward');
+    for (const key of ['3', '/', 'Tab', 'F1']) expect(showAction('deck', k(key))).toBe('swallow');
+  });
+  it('blocks the open-slide editor keys in every window during a show', () => {
+    for (const role of ['audience', 'presenter', 'deck'] as const)
+      for (const key of ['c', 'C', 'e', 'E', 'i', 'I']) expect(showAction(role, k(key))).toBe('swallow');
+  });
+  it('sends deck keys like V from the presenter window to the audience', () => {
+    expect(showAction('presenter', k('v'))).toBe('forward');
+    expect(showAction('presenter', k('v', { isAutoRepeat: true }))).toBe('swallow');
+    // The presenter page handles these itself.
+    for (const key of ['b', 'w', 'ArrowRight', ' ', '3']) expect(showAction('presenter', k(key))).toBe('pass');
+    // In the audience window the deck gets the key directly.
+    expect(showAction('audience', k('v'))).toBe('pass');
   });
   it('leaves modifier shortcuts to the menu and ignores repeated toggles', () => {
     expect(showAction('deck', k('p', { meta: true, alt: true }))).toBe('pass');
@@ -172,5 +197,24 @@ describe('keys', () => {
     expect(startAction(k('F5', { shift: true }))).toBe('from-current');
     expect(startAction(k('F5', { isAutoRepeat: true }))).toBeNull();
     expect(startAction(k('p'))).toBeNull();
+  });
+});
+
+describe('local network hosts in deck source', () => {
+  it('finds private and link-local addresses and .local names', () => {
+    const src = `const HOST = '10.20.0.5';\nconst a = 'http://192.168.1.20:8080/x';\nfetch("http://demo.local:8091/reset");\nconst b = '172.20.3.4'; // ok`;
+    expect(lanHosts(src).sort()).toEqual(['10.20.0.5', '172.20.3.4', '192.168.1.20', 'demo.local']);
+  });
+  it('ignores loopback, public addresses, versions and other .local words', () => {
+    const src = `'127.0.0.1' 'http://localhost:5173' '8.8.8.8' '172.32.0.1' 'v1.10.0.2.3' '999.10.0.1' process.env.local '.env.local'`;
+    expect(lanHosts(src)).toEqual([]);
+  });
+  it('checks every IPv4 range', () => {
+    expect(isLanIPv4(10, 0, 0, 1)).toBe(true);
+    expect(isLanIPv4(172, 16, 0, 1)).toBe(true);
+    expect(isLanIPv4(172, 31, 255, 1)).toBe(true);
+    expect(isLanIPv4(172, 15, 0, 1)).toBe(false);
+    expect(isLanIPv4(169, 254, 1, 1)).toBe(true);
+    expect(isLanIPv4(127, 0, 0, 1)).toBe(false);
   });
 });

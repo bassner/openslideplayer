@@ -78,6 +78,7 @@
       "entitlementsInherit": "build/entitlements.mac.plist",
       "identity": "Patrick Bassner (Z64428558B)",
       "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Some decks show live content from another computer on your network, like a demo or a simulation.",
         "CFBundleDocumentTypes": [
           {
             "CFBundleTypeName": "ZIP Archive",
