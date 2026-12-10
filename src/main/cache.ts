@@ -1,0 +1,166 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { isJunkName, ROOT_CACHE_DIRS } from './junk';
+
+export type PreparedInfo = {
+  // Which @open-slide/core serves the deck: the one inside OSP, or the deck's own install.
+  core: 'bundled' | 'own';
+  coreVersion: string;
+  installedWith: string | null;
+  at: number;
+};
+
+export type DeckMeta = {
+  id: string;
+  name: string;
+  source: string;
+  createdAt: number;
+  lastOpened: number;
+  trusted: boolean;
+  port?: number;
+  prepared?: PreparedInfo;
+  notices: string[];
+};
+
+export class DeckCache {
+  constructor(readonly root: string) {}
+
+  get decksDir() {
+    return path.join(this.root, 'decks');
+  }
+  deckDir(id: string) {
+    return path.join(this.decksDir, id);
+  }
+  workspaceDir(id: string) {
+    return path.join(this.deckDir(id), 'workspace');
+  }
+  viteCacheDir(id: string) {
+    return path.join(this.root, 'vite', id);
+  }
+  private get aliasFile() {
+    return path.join(this.root, 'aliases.json');
+  }
+
+  async newStagingDir(): Promise<string> {
+    const dir = path.join(this.root, 'staging', randomBytes(6).toString('hex'));
+    await fs.mkdir(dir, { recursive: true });
+    return dir;
+  }
+
+  async clearStaging(): Promise<void> {
+    await fs.rm(path.join(this.root, 'staging'), { recursive: true, force: true });
+  }
+
+  readMeta(id: string): DeckMeta | null {
+    try {
+      return JSON.parse(readFileSync(path.join(this.deckDir(id), 'meta.json'), 'utf8')) as DeckMeta;
+    } catch {
+      return null;
+    }
+  }
+
+  async writeMeta(meta: DeckMeta): Promise<void> {
+    const file = path.join(this.deckDir(meta.id), 'meta.json');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(`${file}.tmp`, JSON.stringify(meta, null, 2));
+    await fs.rename(`${file}.tmp`, file);
+  }
+
+  async updateMeta(id: string, patch: Partial<DeckMeta>): Promise<DeckMeta | null> {
+    const meta = this.readMeta(id);
+    if (!meta) return null;
+    const next = { ...meta, ...patch };
+    await this.writeMeta(next);
+    return next;
+  }
+
+  isReady(id: string): boolean {
+    const meta = this.readMeta(id);
+    return Boolean(meta?.prepared) && existsSync(this.workspaceDir(id));
+  }
+
+  // Zips map to a deck id by the zip's own hash, so reopening one skips unpacking.
+  aliasFor(key: string): string | null {
+    try {
+      const all = JSON.parse(readFileSync(this.aliasFile, 'utf8')) as Record<string, string>;
+      return all[key] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setAlias(key: string, id: string): Promise<void> {
+    let all: Record<string, string> = {};
+    try {
+      all = JSON.parse(await fs.readFile(this.aliasFile, 'utf8'));
+    } catch {}
+    all[key] = id;
+    await fs.mkdir(this.root, { recursive: true });
+    await fs.writeFile(`${this.aliasFile}.tmp`, JSON.stringify(all));
+    await fs.rename(`${this.aliasFile}.tmp`, this.aliasFile);
+  }
+
+  // Moves a cleaned workspace from staging into the cache. An earlier copy of
+  // the same deck that never finished preparing is replaced.
+  async adopt(stagedRoot: string, id: string): Promise<void> {
+    const target = this.workspaceDir(id);
+    await fs.rm(target, { recursive: true, force: true });
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.rename(stagedRoot, target);
+  }
+
+  async list(): Promise<DeckMeta[]> {
+    const ids = await fs.readdir(this.decksDir).catch(() => [] as string[]);
+    return ids
+      .map((id) => this.readMeta(id))
+      .filter((m): m is DeckMeta => m !== null)
+      .sort((a, b) => b.lastOpened - a.lastOpened);
+  }
+
+  async remove(id: string): Promise<void> {
+    await fs.rm(this.deckDir(id), { recursive: true, force: true });
+    await fs.rm(this.viteCacheDir(id), { recursive: true, force: true });
+  }
+}
+
+export async function removeRootCaches(root: string): Promise<void> {
+  for (const name of ROOT_CACHE_DIRS) {
+    await fs.rm(path.join(root, name), { recursive: true, force: true });
+  }
+}
+
+export async function hashFile(file: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+}
+
+// Content hash of a cleaned workspace: file paths and bytes, in a fixed
+// order, without junk or root build caches. Equal decks get equal ids no
+// matter how they were zipped.
+export async function hashWorkspace(root: string): Promise<string> {
+  const hash = createHash('sha256');
+  const rootCaches = new Set(ROOT_CACHE_DIRS);
+  async function walk(dir: string, rel: string) {
+    const entries = (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const e of entries) {
+      const relPath = rel ? `${rel}/${e.name}` : e.name;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (isJunkName(e.name, true) || (rel === '' && rootCaches.has(e.name))) continue;
+        await walk(full, relPath);
+      } else if (e.isFile()) {
+        if (isJunkName(e.name, false)) continue;
+        hash.update(`${relPath}\0`);
+        for await (const chunk of createReadStream(full)) hash.update(chunk as Buffer);
+        hash.update('\0');
+      }
+    }
+  }
+  await walk(root, '');
+  return hash.digest('hex').slice(0, 16);
+}

@@ -1,0 +1,38 @@
+{
+  "name": "openslideplayer",
+  "productName": "OpenSlidePlayer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open any open-slide deck like a normal Mac app and present it like Keynote.",
+  "main": "dist/main/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && electron .",
+    "fetch-node": "node scripts/fetch-node.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "pack": "npm run fetch-node && npm run build && electron-builder --dir",
+    "dist": "npm run fetch-node && npm run build && electron-builder --mac dmg --arm64"
+  },
+  "dependencies": {
+    "@open-slide/core": "2.6.0",
+    "semver": "7.8.6",
+    "yauzl": "3.4.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "@types/semver": "7.8.0",
+    "@types/yauzl": "3.4.0",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}
