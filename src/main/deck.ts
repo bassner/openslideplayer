@@ -47,6 +47,10 @@ export type AppContext = {
   setActiveShow: (show: Show | null) => void;
 };
 
+// The label of open-slide's Present button in each of its languages (core/src/locale).
+const PRESENT_LABELS = ['Present', 'Presentar', '発表', '演示', '簡報'];
+const HIDE_PRESENT_CSS = `${PRESENT_LABELS.map((l) => `header div:has(> button[aria-label="${l}"])`).join(', ')} { display: none !important; }`;
+
 function displayCount(): number {
   return showDisplays().length;
 }
@@ -463,6 +467,10 @@ export class DeckSession {
       onPresenterRequest: (slide) => this.handOff('popup', slide),
     });
     onBridge(view.webContents, (msg) => this.onDeckBridge(msg));
+    // OSP's Play button starts the show. open-slide's own Present button and
+    // its menu would do the same (OSP takes over its present mode), so they
+    // are hidden. Its shortcuts F, Return and P keep working.
+    view.webContents.on('dom-ready', () => void view.webContents.insertCSS(HIDE_PRESENT_CSS).catch(() => {}));
     view.webContents.on('did-stop-loading', () => {
       this.pageLoadedAt = Date.now();
     });

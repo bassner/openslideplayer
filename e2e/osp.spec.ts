@@ -156,6 +156,10 @@ test.describe.serial('decks', () => {
     await shot(osp, SHELL, 'fresh-toolbar');
     await shot(osp, CONTENT, 'fresh-deck-view');
     await expectText(osp, CONTENT, 'The slide framework');
+    // Only OSP's Play starts a show: open-slide's own Present button is hidden.
+    expect(
+      await evalIn<string>(osp, CONTENT, `(() => { const b = document.querySelector('header button[aria-label="Present"]'); return b ? getComputedStyle(b.parentElement).display : 'missing'; })()`),
+    ).toBe('none');
 
     await exerciseShow(osp, 'fresh');
 
