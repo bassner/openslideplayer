@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -12,8 +12,10 @@ export default function teardown() {
   for (const name of readdirSync(tmpdir())) {
     // Unit tests (osp-test-) clean up after themselves and may run at the same time.
     if (!/^osp-(e2e|offline|quit|fixtures)-/.test(name)) continue;
-    const dir = realpathSync(path.join(tmpdir(), name));
+    const entry = path.join(tmpdir(), name);
+    if (!lstatSync(entry).isDirectory()) continue; // never follow a link out of the temp folder
+    const dir = realpathSync(entry);
     if (keep && (keep === dir || keep.startsWith(dir + path.sep))) continue;
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(entry, { recursive: true, force: true });
   }
 }

@@ -12,7 +12,6 @@ No Node, no terminal, no `npm install`. OSP brings its own open-slide and Node.j
 With [Homebrew](https://brew.sh):
 
 ```bash
-brew trust --cask bassner/tap/openslideplayer   # Homebrew asks this once for casks outside its own taps
 brew install --cask bassner/tap/openslideplayer
 ```
 
