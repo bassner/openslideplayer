@@ -105,6 +105,7 @@ else
   while read -r spec; do
     [[ -n "$spec" ]] && npm pack --silent "$spec" --pack-destination "$work/packages" >/dev/null
   done < dist/bundled-packages.txt
+  cp dist/THIRD-PARTY-NOTICES.txt "$work/packages/"
   tar -czf "$out/$packages" -C "$work" packages
   electron_version=$(node -p 'require("./node_modules/electron/package.json").version')
   chrome_version=$(ELECTRON_RUN_AS_NODE=1 "$(node -p 'require("electron")')" -p process.versions.chrome)
