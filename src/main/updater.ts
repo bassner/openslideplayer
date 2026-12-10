@@ -45,9 +45,11 @@ function canReplaceApp(): boolean {
   }
 }
 
-function tell(message: string, detail: string, withReleasePage = false) {
+// Answers a "Check for Updates…" (only then a dialog). `more` keeps the
+// request open, so a later download or signature failure is shown too.
+function tell(message: string, detail: string, withReleasePage = false, more = false) {
   if (!manual) return;
-  manual = false;
+  manual = more;
   const buttons = withReleasePage ? ['Open Release Page', 'OK'] : ['OK'];
   void dialog
     .showMessageBox({ type: withReleasePage ? 'warning' : 'info', message, detail, buttons, defaultId: buttons.length - 1 })
@@ -84,6 +86,8 @@ async function check() {
     tell(
       `OpenSlidePlayer ${version} is available`,
       'It downloads in the background. When it is ready, choose Restart to Update in the OpenSlidePlayer menu.',
+      false,
+      true,
     );
     candidate = version;
     // Resolves when Squirrel has fetched the zip; staging ends with a native event.
@@ -99,10 +103,15 @@ export function startUpdater(h: Hooks) {
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowPrerelease = false;
-  // Also Squirrel's own errors (a signature that does not match) arrive here.
-  autoUpdater.on('error', (err) => busy && failed(err));
+  // Also Squirrel's own errors (a signature that does not match, a failed
+  // install on restart) arrive here.
+  autoUpdater.on('error', (err) => {
+    if (restarting) restartFailed(err);
+    else if (busy) failed(err);
+  });
   squirrel.on('update-downloaded', () => {
     busy = false;
+    manual = false;
     ready = candidate ?? 'A new version';
     hooks?.changed();
   });
@@ -116,19 +125,31 @@ export function checkNow() {
   if (ready) {
     tell(`OpenSlidePlayer ${ready} is ready`, 'Choose Restart to Update in the OpenSlidePlayer menu, or quit OpenSlidePlayer: it updates then.');
   } else if (busy) {
-    tell('An update is being downloaded', 'When it is ready, choose Restart to Update in the OpenSlidePlayer menu.');
+    tell('An update is being downloaded', 'When it is ready, choose Restart to Update in the OpenSlidePlayer menu.', false, true);
   } else {
     void check();
   }
 }
 
+let restarting = false;
+
+// The decks are already stopped, so OSP quits; the staged update installs then
+// if it can, and the next start offers it again if not.
+function restartFailed(err: unknown) {
+  restarting = false;
+  console.warn('restart to update failed:', err);
+  const reason = err instanceof Error ? err.message.split('\n')[0] : String(err);
+  void dialog
+    .showMessageBox({ type: 'warning', message: 'Could not restart to update', detail: `${reason}\n\nOpenSlidePlayer quits now. Open it again.` })
+    .then(() => app.quit());
+}
+
 // The caller ends shows and stops every deck process first.
 export function installAndRestart() {
+  restarting = true;
   try {
     autoUpdater.quitAndInstall();
   } catch (err) {
-    // The update is staged, so a plain quit still installs it.
-    console.warn('restart to update failed:', err);
-    app.quit();
+    restartFailed(err);
   }
 }

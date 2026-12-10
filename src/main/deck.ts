@@ -719,8 +719,14 @@ export class DeckSession {
     else this.retry();
   }
 
-  async dispose() {
-    if (this.closed) return;
+  // Every caller waits for the same cleanup, also a caller that comes while it runs.
+  private disposing: Promise<void> | null = null;
+  dispose(): Promise<void> {
+    this.disposing ??= this.disposeOnce();
+    return this.disposing;
+  }
+
+  private async disposeOnce() {
     this.closed = true;
     this.openToken++;
     this.abort?.abort();

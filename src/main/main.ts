@@ -345,11 +345,18 @@ app.on('window-all-closed', () => {
   // A Mac app stays open without windows; the Dock icon brings the welcome window back.
 });
 
-// Stops every deck and its processes before anything quits.
-function shutDown(): Promise<unknown> {
+// Stops every deck and its processes before anything quits. Every caller
+// (quit, a second quit, Restart to Update) waits for the same run.
+let shutdown: Promise<void> | null = null;
+let stopped = false;
+function shutDown(): Promise<void> {
   quitting = true;
-  activeShow?.end();
-  return Promise.allSettled([...[...sessions].map((s) => s.dispose()), killAllRuns()]);
+  shutdown ??= (async () => {
+    activeShow?.end();
+    await Promise.allSettled([...[...sessions].map((s) => s.dispose()), killAllRuns()]);
+    stopped = true;
+  })();
+  return shutdown;
 }
 
 // Electron's quitAndInstall closes the windows before before-quit, so the
@@ -363,7 +370,7 @@ async function restartToUpdate() {
 // Electron does not wait for async before-quit work, so quitting is held
 // until every owned process is gone, then started again.
 app.on('before-quit', (e) => {
-  if (quitting) return;
+  if (stopped) return;
   e.preventDefault();
   void shutDown().then(() => app.quit());
 });

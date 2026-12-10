@@ -187,7 +187,7 @@ function renderWelcome(recent: Recent[], update: Update) {
             h(
               'button',
               {
-                class: 'btn',
+                class: 'btn btn-quiet',
                 disabled: update.showRunning,
                 title: update.showRunning ? 'Available after the show' : '',
                 onclick: () => void window.osp.invoke('restart-to-update'),
