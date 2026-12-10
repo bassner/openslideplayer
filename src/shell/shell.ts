@@ -37,6 +37,8 @@ const ICONS = {
   folder:
     '<svg viewBox="0 0 16 16"><path d="M1.75 3.5c0-.7.55-1.25 1.25-1.25h3.1l1.6 1.6h5.3c.7 0 1.25.55 1.25 1.25v6.9c0 .7-.55 1.25-1.25 1.25H3c-.7 0-1.25-.55-1.25-1.25Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
   drop: '<svg class="big" viewBox="0 0 32 32"><path d="M16 4v16m0 0-6-6m6 6 6-6M5 21v3.5A3.5 3.5 0 0 0 8.5 28h15a3.5 3.5 0 0 0 3.5-3.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  flame:
+    '<svg class="big flame" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="osp-flame" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#e0330f"/><stop offset="0.55" stop-color="#f06a1d"/><stop offset="1" stop-color="#ffb02e"/></linearGradient></defs><path fill="url(#osp-flame)" d="M16 3c1.2 4.2 5.6 6.6 7.4 10.6 1.9 4.3.6 9.6-3.4 12.1-1.2.8-2.6 1.3-4 1.3-4.9 0-8.9-3.8-8.9-8.6 0-3 1.4-5.2 3.2-7.2.3 2.1 1.2 3.6 2.6 4.4C12.6 11.4 13.8 6.6 16 3z"/><path class="core" fill="#ffd66b" d="M16.2 16.5c2 1.9 3.6 3.6 3.6 6.1 0 2.3-1.8 4.1-4 4.1s-3.9-1.7-3.9-3.9c0-1.6.8-2.8 2-3.9.2 1 .7 1.7 1.4 2 .1-1.6.3-3 .9-4.4z"/></svg>',
   x: '<svg viewBox="0 0 12 12"><path d="m3 3 6 6M9 3 3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
   chevronDown: '<svg viewBox="0 0 10 10"><path d="m2 3.5 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   chevronRight: '<svg viewBox="0 0 10 10"><path d="m3.5 2 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -67,7 +69,7 @@ function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-const icon = (svg: string) => h('span', { class: 'icon', html: svg, style: 'display:inline-flex' });
+const icon = (svg: string) => h('span', { class: 'icon', html: svg });
 
 function anchorOf(el: Element): Anchor {
   const r = el.getBoundingClientRect();
@@ -163,8 +165,11 @@ function renderWelcome(recent: Recent[]) {
         h(
           'div',
           { class: 'dropzone' },
-          h('span', { html: ICONS.drop, style: 'display:contents' }),
-          h('div', { class: 'hint' }, 'Drop a deck here', h('small', {}, '.zip file or folder')),
+          h('span', { class: 'cold', html: ICONS.drop }),
+          h('div', { class: 'hint cold' }, 'Drop a deck here', h('small', {}, '.zip file or folder')),
+          // Shown while a file is dragged over the window or the pointer is over the drop zone.
+          h('span', { class: 'hot', html: ICONS.flame }),
+          h('div', { class: 'hint hot' }, 'Drop it like it’s hot', h('small', {}, '.zip file or folder')),
           h(
             'button',
             { class: 'btn btn-primary', onclick: () => void window.osp.invoke('open-dialog') },
