@@ -53,9 +53,9 @@ export function trustDetail(workspace: string, source: string, bundledCore: stri
   const lines = [
     `${titles.length > 1 ? 'Titles' : 'Title'}: ${titles.join(', ') || 'none'}`,
     `File: ${path.basename(source)}`,
-    `Author: ${author(workspace) ?? 'not stated'}`,
+    `Author (as the deck says): ${author(workspace) ?? 'not stated'}`,
     `Created: ${created(workspace, ids) ?? 'not stated'}`,
-    `Extra packages: ${packages.length ? `${packages.join(', ')} (downloaded from npm)` : 'none'}`,
+    `Extra packages the slides import: ${packages.length ? `${packages.join(', ')} (installed from npm with everything the deck's package.json lists)` : 'none'}`,
   ];
   if (lan.length) lines.push(`Your network: connects to ${lan.join(', ')}`);
   return [

@@ -43,7 +43,16 @@ assets=("$dmg" "$zip" "$zip.blockmap" latest-mac.yml "$source" "$packages" "$ffm
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-newer() { node -e 'const s=require("semver");process.exit(s.gt(process.argv[1],process.argv[2])?0:1)' "$1" "$2"; }
+# x.y.z only (no pre-releases are published).
+newer() { python3 -I -c 'import sys; a,b=(tuple(map(int,v.split("."))) for v in sys.argv[1:]); sys.exit(0 if a>b else 1)' "$1" "$2"; }
+# The newest published version on GitHub, or nothing when there is none yet. A
+# failed lookup stops the script (it must never read as "no release yet").
+newest_published() {
+  local tags
+  tags=$(gh api --paginate "repos/$repo/releases?per_page=100" -q '.[] | select(.draft == false) | .tag_name') ||
+    die "cannot list the releases of $repo"
+  printf '%s\n' "$tags" | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
+}
 
 notarize() {
   xcrun notarytool submit "$1" --keychain-profile "$profile" --wait --output-format json > "$work/notary.json" ||
@@ -63,9 +72,10 @@ gh auth status >/dev/null 2>&1 || die "gh is not logged in"
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   [[ "$(git rev-parse "$tag^{commit}")" == "$source_sha" ]] || die "tag $tag exists on another commit"
 fi
-latest=$(gh release view -R "$repo" --json tagName -q .tagName 2>/dev/null || true)
-if [[ -n "$latest" && "$latest" != "$tag" ]]; then
-  newer "$version" "${latest#v}" || die "$version is not newer than the latest release $latest"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version $version is not x.y.z"
+latest=$(newest_published)
+if [[ -n "$latest" && "$latest" != "$version" ]]; then
+  newer "$version" "$latest" || die "$version is not newer than the latest release $latest"
 fi
 
 # ---- build (skipped when this commit is already built) ---------------------------
@@ -202,11 +212,13 @@ The other packages inside the app keep their files as published; all licenses ar
 NOTES
     gh release create "$tag" -R "$repo" --draft --verify-tag --title "OpenSlidePlayer $version" --notes-file "$work/notes.md"
   fi
-  have=$(gh release view "$tag" -R "$repo" --json assets -q '.assets[].name')
-  for a in "${assets[@]}"; do
-    printf '%s\n' "$have" | grep -qxF "$a" || gh release upload "$tag" -R "$repo" "$out/$a"
-  done
+  # While it is a draft, upload every asset again (replacing any from an earlier,
+  # cut-short run that may come from another build), then compare all of them.
+  for a in "${assets[@]}"; do gh release upload --clobber "$tag" -R "$repo" "$out/$a"; done
   verify_remote
+  # Nothing as new was published meanwhile.
+  latest=$(newest_published)
+  [[ -z "$latest" ]] || newer "$version" "$latest" || die "$latest was published meanwhile; $tag stays a draft"
   gh release edit "$tag" -R "$repo" --draft=false --latest
   echo "release: $tag published on $repo"
 fi

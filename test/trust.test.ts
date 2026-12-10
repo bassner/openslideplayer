@@ -31,18 +31,18 @@ describe('trust question', () => {
     expect(text).toContain('slides written as code');
     expect(text).toContain('Title: Sample Talk');
     expect(text).toContain('File: Talk 2.zip');
-    expect(text).toContain('Author: Example Team');
+    expect(text).toContain('Author (as the deck says): Example Team');
     expect(text).toContain('Created: 15 January 2026');
-    expect(text).toContain('Extra packages: canvas-confetti (downloaded from npm)');
+    expect(text).toContain("Extra packages the slides import: canvas-confetti (installed from npm with everything the deck's package.json lists)");
     expect(text).toContain('Your network: connects to 10.20.0.5');
   });
   it('says what is missing instead of leaving it out', () => {
     const dir = deck({ name: 'slides' }, { a: 'export default [];', b: "export const meta = { title: 'Beta' };\nexport default [];" });
     const text = trustDetail(dir, '/tmp/talk', '2.6.0');
     expect(text).toContain('Titles: A, Beta');
-    expect(text).toContain('Author: not stated');
+    expect(text).toContain('Author (as the deck says): not stated');
     expect(text).toContain('Created: not stated');
-    expect(text).toContain('Extra packages: none');
+    expect(text).toContain('Extra packages the slides import: none');
     expect(text).not.toContain('Your network');
   });
 });

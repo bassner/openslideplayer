@@ -119,7 +119,8 @@
               "public.folder"
             ]
           }
-        ]
+        ],
+        "ElectronSquirrelPreventDowngrades": true
       },
       "minimumSystemVersion": "13.5"
     },

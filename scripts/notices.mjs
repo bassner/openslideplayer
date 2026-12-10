@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const LICENSE_FILE = /^(licen[cs]e|copying|notice)(\.|-|$)/i;
 
@@ -26,7 +27,7 @@ function repoUrl(pkg) {
 
 // Upstream license texts for packages that ship without a license file,
 // named like "@scope+name.txt".
-const FALLBACK_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'packaging', 'licenses');
+const FALLBACK_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'packaging', 'licenses');
 
 export function noticeFor(dir, fallbackDir = FALLBACK_DIR) {
   const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));

@@ -7,7 +7,7 @@ import { assetPath, getRuntime } from './paths';
 import { killAllRuns } from './run';
 import type { Show } from './show';
 import { homeWorkArea, reveal, TEST } from './test-env';
-import { checkNow, installAndRestart, startUpdater, updateReady, updatesEnabled } from './updater';
+import { checkNow, installAndRestart, showEnded, startUpdater, updateReady, updatesEnabled } from './updater';
 
 app.setName('OpenSlidePlayer');
 // The license notices AGPL section 5(d) asks for, in the About window.
@@ -51,6 +51,7 @@ const ctx: AppContext = {
     activeShow = show;
     refreshMenu();
     welcome?.webContents.send('osp:update-changed');
+    if (!show) showEnded();
   },
 };
 
@@ -220,7 +221,7 @@ function refreshMenu() {
       role: 'appMenu',
       submenu: [
         { role: 'about' },
-        ...(updatesEnabled() ? [{ label: 'Check for Updates…', click: () => checkNow() }] : []),
+        ...(updatesEnabled() ? [{ label: 'Check for Updates…', enabled: !showRunning, click: () => checkNow() }] : []),
         ...(updateReady()
           ? [{ label: `Restart to Update to ${updateReady()}`, enabled: !showRunning, click: () => restartToUpdate() }]
           : []),
@@ -325,6 +326,7 @@ if (!app.requestSingleInstanceLock()) {
         refreshMenu();
         welcome?.webContents.send('osp:update-changed');
       },
+      showRunning: () => activeShow !== null,
     });
     readyToOpen = true;
     for (const p of [...pending.splice(0), ...argvPaths(process.argv)]) openPath(p);

@@ -16,7 +16,7 @@ const RELEASES_PAGE = 'https://github.com/bassner/openslideplayer/releases/lates
 const FIRST_CHECK_MS = 2 * 60_000;
 const CHECK_EVERY_MS = 6 * 60 * 60_000;
 
-type Hooks = { changed: () => void };
+type Hooks = { changed: () => void; showRunning: () => boolean };
 
 let hooks: Hooks | null = null;
 let ready: string | null = null;
@@ -47,13 +47,25 @@ function canReplaceApp(): boolean {
 
 // Answers a "Check for Updates…" (only then a dialog). `more` keeps the
 // request open, so a later download or signature failure is shown too.
+// An alert during a show would take the keys from the slides: it waits for
+// the end of the show (the newest one only).
 function tell(message: string, detail: string, withReleasePage = false, more = false) {
   if (!manual) return;
   manual = more;
   const buttons = withReleasePage ? ['Open Release Page', 'OK'] : ['OK'];
-  void dialog
-    .showMessageBox({ type: withReleasePage ? 'warning' : 'info', message, detail, buttons, defaultId: buttons.length - 1 })
-    .then(({ response }) => withReleasePage && response === 0 && void shell.openExternal(RELEASES_PAGE));
+  const show = () =>
+    void dialog
+      .showMessageBox({ type: withReleasePage ? 'warning' : 'info', message, detail, buttons, defaultId: buttons.length - 1 })
+      .then(({ response }) => withReleasePage && response === 0 && void shell.openExternal(RELEASES_PAGE));
+  if (hooks?.showRunning()) waiting = show;
+  else show();
+}
+
+let waiting: (() => void) | null = null;
+export function showEnded() {
+  const show = waiting;
+  waiting = null;
+  show?.();
 }
 
 function failed(err: unknown) {
