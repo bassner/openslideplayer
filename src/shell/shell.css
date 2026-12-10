@@ -241,17 +241,14 @@ body.dragging .dropzone svg.big {
 
 /* "Drop it like it's hot": swaps in while a file is dragged over the window
    or the pointer is over the drop zone. */
-.dropzone span.cold,
-.dropzone span.hot {
-  display: contents;
-}
-
+/* Idle: only the cold icon and hint. Hot: only the flame and its hint. */
 .dropzone .hot,
 body.dragging .dropzone .cold,
 .dropzone:hover .cold {
   display: none;
 }
 
+.dropzone span.cold,
 body.dragging .dropzone span.hot,
 .dropzone:hover span.hot {
   display: contents;

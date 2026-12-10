@@ -119,10 +119,13 @@ test.describe.serial('decks', () => {
     await sleep(1000);
     await shot(osp, WELCOME, 'welcome-empty');
     const hint = () => evalIn<string>(osp, WELCOME, "document.querySelector('.dropzone').innerText");
+    const flameShown = () => evalIn<boolean>(osp, WELCOME, "!!document.querySelector('.dropzone svg.flame')?.getClientRects().length");
     expect(await hint()).toContain('Drop a deck here');
+    expect(await flameShown()).toBe(false);
     // A file dragged over the window.
     await evalIn(osp, WELCOME, "document.body.classList.add('dragging')");
     expect(await hint()).toContain('Drop it like it’s hot');
+    expect(await flameShown()).toBe(true);
     await shot(osp, WELCOME, 'welcome-drag-hot');
     await evalIn(osp, WELCOME, "document.body.classList.remove('dragging')");
     expect(await hint()).toContain('Drop a deck here');
@@ -137,6 +140,7 @@ test.describe.serial('decks', () => {
     await shot(osp, WELCOME, 'welcome-hover-hot');
     await osp.ev(() => (globalThis as any).__osp.welcome().webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 }));
     await waitFor(hint, (t) => t.includes('Drop a deck here'), 3000);
+    expect(await flameShown()).toBe(false);
   });
 
   test('fresh deck folder: view, play, sync, swap, clicker keys, end; original untouched', async () => {
@@ -450,10 +454,18 @@ test.describe.serial('decks', () => {
       expect(state.mode).toBe('ready');
       expect(await play(osp, 'live')).toBe(true);
       const live = () => evalIn<Record<string, string>>(osp, AUD, 'window.__live ?? {}');
-      await waitFor(live, (l) => l.stage === 'ready', 15_000, 300);
+      // The slide hands the keyboard to the embedded page on purpose.
+      expect((await waitFor(live, (l) => !!l.stage, 15_000, 300)).stage).toBe('ready, focused');
       // The embedded page must not keep the keyboard: keys and the clicker drive the slides.
       const focused = () => evalIn<string>(osp, AUD, 'document.activeElement?.tagName ?? ""');
-      expect(await waitFor(focused, (t) => t !== 'IFRAME', 3000)).not.toBe('IFRAME');
+      await waitFor(focused, (t) => t !== 'IFRAME', 3000);
+      // ... so the clicker keys move the slides again, there and back.
+      await key(osp, 'audience', 'Right');
+      await waitFor(() => showInfo(osp), (i) => i.index === 1);
+      await key(osp, 'audience', 'Left');
+      await waitFor(() => showInfo(osp), (i) => i.index === 0);
+      await sleep(1500);
+      await waitFor(focused, (t) => t !== 'IFRAME', 3000);
       expect(hits).toEqual(expect.arrayContaining(['/reset', '/stage', '/stage.html']));
       await sleep(500);
       await shot(osp, AUD, 'live-demo-stage');

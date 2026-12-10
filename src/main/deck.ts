@@ -89,7 +89,6 @@ export class DeckSession {
   readonly disposed = new Promise<void>((resolve) => {
     this.disposedResolve = resolve;
   });
-  private liveIntake = () => !this.closed;
   private lastInput: { kind: 'path'; path: string } | { kind: 'cached'; id: string } | null = null;
   private route: { slideId: string | null; path: string } = { slideId: null, path: '/' };
   private deckState: PresenterState | null = null;
@@ -223,7 +222,7 @@ export class DeckSession {
 
   openPath(input: string) {
     this.lastInput = { kind: 'path', path: input };
-    this.running = this.run(() => this.intake(input));
+    this.running = this.run((live) => this.intake(input, live));
   }
 
   openCached(id: string) {
@@ -238,18 +237,23 @@ export class DeckSession {
     else this.openCached(this.lastInput.id);
   }
 
-  private async run(resolveId: () => Promise<string | null>) {
+  private async run(resolveId: (live: () => boolean) => Promise<string | null>) {
     const token = ++this.openToken;
     const live = () => token === this.openToken && !this.closed;
+    const previous = this.running;
     this.abort?.abort();
     this.abort = new AbortController();
+    // One open at a time per window: an older one (Try Again or ⌘R while
+    // preparing) must not adopt or install into the same cache folder.
+    await Promise.race([previous?.catch(() => {}), new Promise((r) => setTimeout(r, 10_000))]);
+    if (!live()) return;
     this.logText = '';
     if (!this.shell.webContents.isDestroyed()) this.shell.webContents.send('osp:log-reset');
     this.set({ mode: 'preparing', error: null, step: 'Preparing deck…' });
     await this.server?.stop();
     this.server = null;
     try {
-      const id = await resolveId();
+      const id = await resolveId(live);
       if (!id || !live()) return;
       const owner = await this.claimDeck(id);
       if (owner !== this) {
@@ -271,7 +275,7 @@ export class DeckSession {
   }
 
   // Unpacks or copies the input, finds the workspace, and returns its deck id.
-  private async intake(input: string): Promise<string | null> {
+  private async intake(input: string, live: () => boolean): Promise<string | null> {
     const { cache } = this.ctx;
     const baseName = path.basename(input).replace(/\.zip$/i, '');
     this.set({ title: baseName });
@@ -321,11 +325,12 @@ export class DeckSession {
         }
         root = roots[response] as string;
       }
-      if (!this.liveIntake()) return null;
+      if (!live()) return null;
       if (root !== staging) this.log(`Deck found in ${path.relative(staging, root)}\n`);
       await removeRootCaches(root);
       this.step('Checking for changes…');
       const id = await hashWorkspace(root);
+      if (!live()) return null;
       // Claim the deck before touching its cache folder: a second open of the
       // same deck (also while it is still preparing) just focuses this window.
       const owner = await this.claimDeck(id);
@@ -334,6 +339,8 @@ export class DeckSession {
         this.window.close();
         return null;
       }
+      // Superseded or closed while waiting: the claim may already be released.
+      if (!live()) return null;
       // A zip with several decks keeps asking which one, so only single-deck zips get the shortcut.
       if (zipKey && roots.length === 1) await cache.setAlias(zipKey, id);
       if (!cache.isReady(id)) {
@@ -424,7 +431,7 @@ export class DeckSession {
       },
       onCrash: (reason) => {
         if (this.closed || this.server !== server) return;
-        this.ctx.activeShow()?.end();
+        if (this.ownsShow()) this.myShow?.end();
         this.log(`\n✕ ${reason}\n`);
         this.set({ mode: 'error', error: 'open-slide stopped unexpectedly.' });
       },
@@ -467,7 +474,7 @@ export class DeckSession {
     this.window.contentView.addChildView(view);
     applyContentPolicy(view.webContents, {
       origin: () => this.origin,
-      onPresenterRequest: () => this.handOff('popup'),
+      onPresenterRequest: (slide) => this.handOff('popup', slide),
     });
     onBridge(view.webContents, (msg) => this.onDeckBridge(msg));
     view.webContents.on('did-stop-loading', () => {
@@ -509,19 +516,22 @@ export class DeckSession {
   // mounts only after a ~400 ms curtain. `present`: the Player is on screen.
   // Either way the show starts only after the deck page's Player has come and
   // gone, so two Players never share open-slide's presenter channel.
-  private handOff(reason: 'popup' | 'present') {
+  private handOff(reason: 'popup' | 'present', requestedSlide?: string) {
     if (this.handoff || this.ctx.activeShow()) return;
     const contents = this.content?.webContents;
     if (!contents) return;
     this.handoff = true;
-    const slideId = this.route.slideId;
+    const slideId = requestedSlide ?? this.route.slideId;
     const startedAt = Date.now();
     let seen = reason === 'present';
     let lastEscape = 0;
+    // A busy or hung page must not hold the hand-off: no answer in 500 ms
+    // counts as "no Player", and the 6 s limit below still applies.
     const isActive = () =>
-      contents
-        .executeJavaScript('document.querySelector("[data-osd-chrome]") !== null', true)
-        .catch(() => false) as Promise<boolean>;
+      Promise.race([
+        contents.executeJavaScript('document.querySelector("[data-osd-chrome]") !== null', true).catch(() => false),
+        new Promise<boolean>((r) => setTimeout(() => r(false), 500)),
+      ]) as Promise<boolean>;
     const tick = async () => {
       if (this.closed || contents.isDestroyed()) {
         this.handoff = false;
@@ -542,7 +552,7 @@ export class DeckSession {
         return;
       }
       this.handoff = false;
-      if (!active && slideId) void this.play(slideId, this.deckState?.index);
+      if (!active && slideId) void this.play(slideId, this.deckState?.index, undefined, true);
     };
     void tick();
   }
@@ -609,10 +619,13 @@ export class DeckSession {
     if (response === 1) this.dismissNotices();
   }
 
-  async play(slideId?: string, index?: number, anchor?: { x: number; y: number }) {
+  async play(slideId?: string, index?: number, anchor?: { x: number; y: number }, fromHandOff = false) {
     if (this.state.mode !== 'ready' || !this.deckId || !this.content) return;
     const existing = this.ctx.activeShow();
     if (existing || this.state.show === 'starting') return;
+    // open-slide's own Player is still leaving the deck page; the hand-off
+    // starts the show as soon as it is gone.
+    if (this.handoff && !fromHandOff) return;
     const id = slideId ?? this.route.slideId ?? (this.state.presentations.length === 1 ? this.state.presentations[0]?.id : null);
     if (!id) {
       this.presentationMenu(anchor, (picked) => void this.play(picked, 0), 'Play which presentation?');
@@ -644,6 +657,7 @@ export class DeckSession {
       startIndex,
     );
     this.ctx.setActiveShow(show);
+    this.myShow = show;
     this.set({ show: 'starting', showError: null });
     await show.start();
     if (show.running) this.set({ show: 'running' });
@@ -666,11 +680,12 @@ export class DeckSession {
   }
 
   endShow() {
-    this.ctx.activeShow()?.end();
+    if (this.ownsShow()) this.myShow?.end();
   }
 
   private showEnded(show: Show, last: { slideId: string; index: number } | null, error?: string) {
     if (this.ctx.activeShow() === show) this.ctx.setActiveShow(null);
+    if (this.myShow === show) this.myShow = null;
     this.set({ show: 'idle', showError: error ?? null });
     if (error) this.log(`\n✕ Show: ${error}\n`);
     if (this.closed || !this.content) return;
@@ -703,8 +718,7 @@ export class DeckSession {
     this.closed = true;
     this.openToken++;
     this.abort?.abort();
-    const show = this.ctx.activeShow();
-    if (show && this.deckId && this.ownsShow()) show.end();
+    if (this.ownsShow()) this.myShow?.end();
     // Keep the claim on the deck until its install and server are really
     // gone, so reopening it right away cannot replace files still in use.
     await Promise.race([this.running, new Promise((r) => setTimeout(r, 8000))]);
@@ -717,8 +731,11 @@ export class DeckSession {
     if (this.content && !this.content.webContents.isDestroyed()) this.content.webContents.close();
   }
 
+  // The show this window started, if it is still the running one. Another
+  // deck may hold the (single) active show while this one waits to start.
+  private myShow: Show | null = null;
   private ownsShow(): boolean {
-    return this.state.show !== 'idle';
+    return this.myShow !== null && this.ctx.activeShow() === this.myShow;
   }
 
   get busy(): boolean {

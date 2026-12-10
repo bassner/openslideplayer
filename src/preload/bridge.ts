@@ -8,7 +8,8 @@ type Report =
   | { kind: 'route'; slideId: string | null; path: string }
   | { kind: 'present'; active: boolean; warming: boolean }
   | { kind: 'state'; slideId: string; state: unknown }
-  | { kind: 'typing'; active: boolean };
+  | { kind: 'typing'; active: boolean }
+  | { kind: 'presenter-mounted' };
 
 const report = (msg: Report) => ipcRenderer.send('osp:bridge', msg);
 
@@ -16,7 +17,8 @@ let slideId: string | null = null;
 let channel: BroadcastChannel | null = null;
 let lastPath = '';
 let lastPresent = '';
-let lastTyping = false;
+// null: not reported yet in this document, so a reload always reports it.
+let lastTyping: boolean | null = null;
 
 function talkFromPath(pathname: string): string | null {
   const m = /^\/s\/([^/]+)/.exec(pathname);
@@ -40,8 +42,13 @@ function bind() {
   channel.onmessage = (e: MessageEvent) => {
     const data = e.data as { type?: unknown; state?: unknown } | null;
     if (data?.type === 'state') report({ kind: 'state', slideId: id, state: data.state });
+    // open-slide's presenter page asks for the state once it has mounted
+    // (routes/presenter.tsx), so this shows the presenter view really runs.
+    else if (data?.type === 'request-state') report({ kind: 'presenter-mounted' });
   };
 }
+// Join the channel before the page's own scripts run, so no early message is missed.
+bind();
 
 // A text field has focus, or a menu/dialog is open (presenter page jump,
 // deck search): then keys belong to the page, not to the slideshow.
@@ -116,6 +123,17 @@ ipcRenderer.on('osp:command', (_e, cmd: unknown) => {
 
 // A .zip or folder dropped on the deck page opens as a deck in OSP. Other
 // drops (images for open-slide's asset manager) stay with the page.
+// The page only gets a drop event where dragover was cancelled, so file drags
+// are accepted everywhere; the drop handler below still filters.
+document.addEventListener(
+  'dragover',
+  (e: DragEvent) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  },
+  true,
+);
 document.addEventListener(
   'drop',
   (e: DragEvent) => {

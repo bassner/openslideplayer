@@ -32,6 +32,8 @@ const NEXT = new Set(['ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter', 'Medi
 const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'MediaTrackPrevious']);
 
 const EDITOR_KEYS = new Set(['c', 'e', 'i']);
+// Letters with a show meaning in some window (X swap, P presenter, B/W black and white).
+const SHOW_LETTERS = new Set(['x', 'p', 'b', 'w']);
 
 export function normalizeKey(key: string): string {
   return key.length === 1 ? key.toLowerCase() : key;
@@ -45,9 +47,13 @@ export function normalizeKey(key: string): string {
 // `digitPending`: a page number is being typed in the Player, so Return and
 // Backspace belong to that.
 export function showAction(role: WindowRole, input: KeyInput, digitPending = false): ShowAction {
-  if (input.type !== 'keyDown') return 'pass';
   if (input.meta || input.control || input.alt) return 'pass';
   const key = normalizeKey(input.key);
+  // Decks can have keys of their own, like V for a backup video. They listen in
+  // the audience window, so plain letter keys pressed in the presenter or deck
+  // window are sent there (except the ones that drive the show or open-slide's editor).
+  const deckKey = /^[a-z]$/.test(key) && !SHOW_LETTERS.has(key) && !EDITOR_KEYS.has(key);
+  if (input.type !== 'keyDown') return 'pass';
   const toggle = (a: ShowAction): ShowAction => (input.isAutoRepeat ? 'swallow' : a);
 
   // A clicker's start/stop button sends F5 and Esc in turn; the show is already on.
@@ -70,11 +76,6 @@ export function showAction(role: WindowRole, input: KeyInput, digitPending = fal
     // present mode on the last one; OSP ends the show when it sees that.
     return 'pass';
   }
-
-  // Decks can have keys of their own, like V for a backup video. They listen in
-  // the audience window, so plain letter keys pressed in the presenter or deck
-  // window are sent there (except the ones that drive the show).
-  const deckKey = /^[a-z]$/.test(key) && key !== 'b' && key !== 'w';
 
   if (key === 'Escape') return toggle('escape');
   if (key === 'Home') return 'first';

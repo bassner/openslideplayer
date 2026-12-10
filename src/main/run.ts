@@ -94,6 +94,12 @@ export function run(
       // After a stop request, resolve only once the whole group is gone
       // (SIGKILL after 3 s), so quitting never leaves an install behind.
       const finish = async (code: number | null, signal: NodeJS.Signals | null) => {
+        // The leader exited on its own but left workers in its group: those
+        // would outlive OSP, so they are stopped too.
+        if (!killRequested && groupAlive()) {
+          killRequested = true;
+          killTree('SIGTERM');
+        }
         if (killRequested) {
           const t0 = Date.now();
           let escalated = false;
@@ -111,6 +117,16 @@ export function run(
       child.on('error', (err) => {
         onData(Buffer.from(`${err.message}\n`));
         if (child.pid === undefined) settle(-1, null);
+      });
+      // Workers left in the group keep the output pipes open, so 'close'
+      // would wait for them; stop them once the leader itself has exited.
+      child.on('exit', () => {
+        if (killRequested || !groupAlive()) return;
+        killRequested = true;
+        killTree('SIGTERM');
+        setTimeout(() => {
+          if (!settled) killTree('SIGKILL');
+        }, 3000).unref();
       });
       child.on('close', (code, signal) => void finish(code, signal));
     }),

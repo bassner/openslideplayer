@@ -23,6 +23,7 @@ const Live: Page = () => {
   const live = useIsActivePage();
   const [backup, setBackup] = useState(false);
   const [ready, setReady] = useState(false);
+  const stage = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     if (!live) return;
     fetch(`${STAGE}/reset`).catch(() => {});
@@ -32,7 +33,9 @@ const Live: Page = () => {
     const onMessage = (e: MessageEvent) => {
       if (e.data === 'stage-ready') {
         setReady(true);
-        report('stage', 'ready');
+        // Like a live demo page that grabs the keyboard: OSP must take it back.
+        stage.current?.focus();
+        report('stage', document.activeElement === stage.current ? 'ready, focused' : 'ready');
       }
     };
     window.addEventListener('keydown', onKey);
@@ -51,7 +54,7 @@ const Live: Page = () => {
         <video src={clip} autoPlay loop playsInline style={fill} onTimeUpdate={(e) => e.currentTarget.currentTime > 0.3 && report('backup', 'playing')} />
       )}
       {/* /stage redirects to /stage.html, like many dev servers do. */}
-      {live && !backup && <iframe title="Live stage" src={`${STAGE}/stage`} style={{ ...fill, border: 0, opacity: ready ? 1 : 0 }} />}
+      {live && !backup && <iframe ref={stage} title="Live stage" src={`${STAGE}/stage`} style={{ ...fill, border: 0, opacity: ready ? 1 : 0 }} />}
       {live && !backup && !ready && <div style={{ ...fill, display: 'grid', placeItems: 'center' }}>Connecting…</div>}
     </div>
   );

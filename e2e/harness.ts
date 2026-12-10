@@ -215,10 +215,12 @@ export const PRES = 'globalThis.__osp.activeShow().presenter.webContents';
 export const CONTENT = `${session()}.content.webContents`;
 export const SHELL = `${session()}.shell.webContents`;
 
+/** Polls until `ok` holds; throws with the last value when it never does. */
 export async function waitFor<T>(fn: () => Promise<T>, ok: (v: T) => boolean, timeoutMs = 10_000, every = 200): Promise<T> {
   const t0 = Date.now();
   let v = await fn();
-  while (!ok(v) && Date.now() - t0 < timeoutMs) {
+  while (!ok(v)) {
+    if (Date.now() - t0 >= timeoutMs) throw new Error(`waitFor timed out after ${timeoutMs} ms; last value: ${JSON.stringify(v)?.slice(0, 500)}`);
     await sleep(every);
     v = await fn();
   }

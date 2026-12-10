@@ -91,7 +91,13 @@ export class DeckServer {
     const log = (buf: Buffer) => onLog(stripAnsi(buf.toString('utf8')));
     child.stdout?.on('data', log);
     child.stderr?.on('data', log);
-    this.exited = new Promise((resolve) => child.once('exit', () => resolve()));
+    this.exited = new Promise((resolve) => {
+      child.once('exit', () => resolve());
+      // A fork that never started emits 'error' and no 'exit'.
+      child.once('error', () => {
+        if (child.pid === undefined) resolve();
+      });
+    });
 
     return new Promise<void>((resolve, reject) => {
       let ready = false;
@@ -109,6 +115,7 @@ export class DeckServer {
         resolve();
       });
       child.once('error', (err) => {
+        if (child.pid === undefined && this.child === child) this.child = null;
         if (!ready) {
           clearTimeout(timer);
           reject(err);
@@ -135,7 +142,7 @@ export class DeckServer {
   async stop(): Promise<void> {
     this.stopping = true;
     const child = this.child;
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    if (!child || child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
     const timer = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
     child.kill('SIGTERM');
     await this.exited;

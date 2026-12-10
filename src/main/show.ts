@@ -157,14 +157,20 @@ export class Show {
 
   private checkReady() {
     if (this.phase !== 'starting') return;
-    if (this.present.active && !this.present.warming && this.state) {
+    // Both windows must run: the audience Player and open-slide's presenter page.
+    if (this.present.active && !this.present.warming && this.state && this.presenterMounted) {
       this.readyResolve?.();
       this.readyResolve = null;
     }
   }
 
+  private presenterMounted = false;
+
   private onAudience(msg: BridgeMsg) {
-    if (msg.kind === 'typing') {
+    if (msg.kind === 'presenter-mounted') {
+      this.presenterMounted = true;
+      this.checkReady();
+    } else if (msg.kind === 'typing') {
       this.typing.audience = msg.active;
     } else if (msg.kind === 'state') {
       this.state = msg.state;
@@ -189,6 +195,10 @@ export class Show {
     // The presenter page sends its own commands on open-slide's channel; the
     // audience bridge reports the resulting state.
     if (msg.kind === 'typing') this.typing.presenter = msg.active;
+    else if (msg.kind === 'presenter-mounted') {
+      this.presenterMounted = true;
+      this.checkReady();
+    }
   }
 
   command(cmd: Record<string, unknown>) {
@@ -255,8 +265,9 @@ export class Show {
   // Replays a key in the audience window, where the deck's own key handlers run.
   private forwardKey(input: Electron.Input) {
     const wc = this.audience.webContents;
-    if (wc.isDestroyed() || this.typing.audience) return;
-    const modifiers: ('shift')[] = input.shift ? ['shift'] : [];
+    if (wc.isDestroyed()) return;
+    if (this.typing.audience) return;
+    const modifiers: 'shift'[] = input.shift ? ['shift'] : [];
     wc.sendInputEvent({ type: 'keyDown', keyCode: input.key, modifiers });
     wc.sendInputEvent({ type: 'char', keyCode: input.key, modifiers });
     wc.sendInputEvent({ type: 'keyUp', keyCode: input.key, modifiers });

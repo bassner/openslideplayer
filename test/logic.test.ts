@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type KeyInput, showAction, startAction } from '../src/main/keys';
 import { isLanIPv4, lanHosts } from '../src/main/lan';
+import { parseState } from '../src/main/bridge-hub';
 import { computeLayout, type DisplayInfo } from '../src/main/layout';
 import { detectPackageManager, importedPackages, planInstall, sanitizeWorkspace } from '../src/main/prepare';
 
@@ -205,6 +206,10 @@ describe('local network hosts in deck source', () => {
     const src = `const HOST = '10.20.0.5';\nconst a = 'http://192.168.1.20:8080/x';\nfetch("http://demo.local:8091/reset");\nconst b = '172.20.3.4'; // ok`;
     expect(lanHosts(src).sort()).toEqual(['10.20.0.5', '172.20.3.4', '192.168.1.20', 'demo.local']);
   });
+  it('finds .local names with a query, a hash or a trailing dot', () => {
+    const src = `a = "http://demo.local?view=live"; b = 'http://cam.local.:8080/'; c = "//stage.local#x"`;
+    expect(lanHosts(src).sort()).toEqual(['cam.local', 'demo.local', 'stage.local']);
+  });
   it('ignores loopback, public addresses, versions and other .local words', () => {
     const src = `'127.0.0.1' 'http://localhost:5173' '8.8.8.8' '172.32.0.1' 'v1.10.0.2.3' '999.10.0.1' process.env.local '.env.local'`;
     expect(lanHosts(src)).toEqual([]);
@@ -216,5 +221,23 @@ describe('local network hosts in deck source', () => {
     expect(isLanIPv4(172, 15, 0, 1)).toBe(false);
     expect(isLanIPv4(169, 254, 1, 1)).toBe(true);
     expect(isLanIPv4(127, 0, 0, 1)).toBe(false);
+  });
+});
+
+describe('bridge messages from deck code', () => {
+  it('accepts a normal presenter state', () => {
+    expect(parseState({ index: 2, pageCount: 5, blackout: 'black', startedAt: 12, stepIndex: 1, stepCount: 2, pageTimes: [] })).toEqual({
+      index: 2,
+      pageCount: 5,
+      blackout: 'black',
+      startedAt: 12,
+      stepIndex: 1,
+      stepCount: 2,
+    });
+    expect(parseState({ index: 0, pageCount: 1, blackout: null, startedAt: null })?.startedAt).toBe(0);
+  });
+  it('rejects broken states', () => {
+    for (const bad of [null, 'x', {}, { index: -1, pageCount: 3 }, { index: 3, pageCount: 3 }, { index: 0, pageCount: 0 }, { index: 1.5, pageCount: 3 }, { index: 0, pageCount: 1e9 }])
+      expect(parseState(bad)).toBeNull();
   });
 });

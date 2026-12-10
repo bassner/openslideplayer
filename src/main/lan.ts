@@ -7,8 +7,9 @@ import { forEachSource } from './prepare';
 // a talk, so OSP asks when the deck opens instead.
 
 const IPV4 = /(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])/g;
-// Host names in a URL or a string: "//demo.local:8080", 'stage.local'.
-const LOCAL_NAME = /(?:\/\/|['"`])((?:[a-z0-9-]+\.)+local)(?=[:/'"`])/gi;
+// Host names in a URL or a string: "//demo.local:8080", 'stage.local',
+// "http://demo.local?view=live", "//demo.local." (fully qualified).
+const LOCAL_NAME = /(?:\/\/|['"`])((?:[a-z0-9-]+\.)+local)\.?(?=[:/?#'"`\s)]|$)/gim;
 
 export function isLanIPv4(a: number, b: number, c: number, d: number): boolean {
   if ([a, b, c, d].some((n) => n > 255)) return false;
