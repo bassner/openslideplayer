@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BaseWindow, clipboard, dialog, Menu, WebContentsView } from 'electron';
@@ -12,6 +11,7 @@ import { applyContentPolicy, contentWebPreferences, deckSession } from './securi
 import { coreBinFor, DeckServer } from './server';
 import { startAction } from './keys';
 import { Show } from './show';
+import { presentationTitle, trustDetail } from './trust';
 import { focus, homeWorkArea, reveal, showDisplays } from './test-env';
 
 const TOOLBAR_HEIGHT = 52;
@@ -46,22 +46,6 @@ export type AppContext = {
   activeShow: () => Show | null;
   setActiveShow: (show: Show | null) => void;
 };
-
-function prettyId(id: string): string {
-  const words = id.replace(/[-_]+/g, ' ').trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-function presentationTitle(workspace: string, id: string): string {
-  for (const file of ['index.tsx', 'index.jsx']) {
-    try {
-      const src = readFileSync(path.join(workspace, 'slides', id, file), 'utf8');
-      const m = /export\s+const\s+meta[^=]*=\s*\{[\s\S]*?\btitle\s*:\s*(['"`])([^'"`\n]+)\1/.exec(src);
-      if (m?.[2]) return m[2];
-    } catch {}
-  }
-  return prettyId(id);
-}
 
 function displayCount(): number {
   return showDisplays().length;
@@ -382,9 +366,8 @@ export class DeckSession {
     if (!meta.trusted) {
       const { response } = await dialog.showMessageBox(this.window, {
         type: 'warning',
-        message: `This deck runs code from “${meta.name}”.`,
-        detail:
-          'A deck is a small program. Open it only if you trust the person who sent it.\n\nOpenSlidePlayer asks once per deck.',
+        message: 'Do you trust this slide deck?',
+        detail: trustDetail(workspace, meta.source, rt.coreVersion),
         buttons: ['Open Deck', 'Cancel'],
         defaultId: 0,
         cancelId: 1,

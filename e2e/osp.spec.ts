@@ -150,7 +150,7 @@ test.describe.serial('decks', () => {
     expect(state.mode).toBe('ready');
     expect(state.notices).toEqual([]);
     const dialogs = await osp.ev(() => (globalThis as any).__dialogs as string[]);
-    expect(dialogs.some((d) => d.includes('This deck runs code from'))).toBe(true);
+    expect(dialogs.some((d) => d.includes('Do you trust this slide deck?'))).toBe(true);
     expect(await sessionLog(osp)).toContain('No install needed');
     await sleep(1500);
     await shot(osp, SHELL, 'fresh-toolbar');
