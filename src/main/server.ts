@@ -62,6 +62,8 @@ export class DeckServer {
   async start(): Promise<string> {
     const pref = this.opts.preferredPort;
     this.port = pref && (await portIsFree(pref)) ? pref : await freePort();
+    // stop() may have been called while the port was being chosen.
+    if (this.stopping) throw new Error('Stopped.');
     await this.spawn();
     return this.url;
   }
@@ -120,7 +122,7 @@ export class DeckServer {
           return;
         }
         if (this.stopping) return;
-        if (code === RESTART_EXIT_CODE) {
+        if (code === RESTART_EXIT_CODE && !this.stopping) {
           onLog('\nopen-slide asked for a restart.\n');
           this.spawn().catch((err) => this.opts.onCrash((err as Error).message));
           return;

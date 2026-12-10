@@ -49,11 +49,27 @@ export function run(
       child.kill(signal);
     }
   };
-  let killTimer: NodeJS.Timeout | undefined;
+  const groupAlive = () => {
+    if (child.pid === undefined) return false;
+    try {
+      process.kill(-child.pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let killRequested = false;
+  let settled = false;
+  // Signals the whole process group, also after its leader exited: install
+  // scripts it started can still be running.
   const kill = () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (settled || killRequested) return;
+    killRequested = true;
     killTree('SIGTERM');
-    killTimer ??= setTimeout(() => killTree('SIGKILL'), 3000);
+    // A leader that ignores SIGTERM never closes its pipes; force it.
+    setTimeout(() => {
+      if (!settled) killTree('SIGKILL');
+    }, 3000).unref();
   };
   const timer = opts.timeoutMs
     ? setTimeout(() => {
@@ -69,17 +85,34 @@ export function run(
     child,
     kill,
     done: new Promise((resolve) => {
-      const finish = (code: number | null, signal: NodeJS.Signals | null) => {
+      const settle = (code: number | null, signal: NodeJS.Signals | null) => {
+        settled = true;
         if (timer) clearTimeout(timer);
-        if (killTimer) clearTimeout(killTimer);
         live.delete(handle);
         resolve({ code, signal, timedOut, output });
       };
+      // After a stop request, resolve only once the whole group is gone
+      // (SIGKILL after 3 s), so quitting never leaves an install behind.
+      const finish = async (code: number | null, signal: NodeJS.Signals | null) => {
+        if (killRequested) {
+          const t0 = Date.now();
+          let escalated = false;
+          while (groupAlive() && Date.now() - t0 < 4000) {
+            if (!escalated && Date.now() - t0 > 3000) {
+              escalated = true;
+              killTree('SIGKILL');
+            }
+            await new Promise((r) => setTimeout(r, 100));
+          }
+        }
+        settle(code, signal);
+      };
+
       child.on('error', (err) => {
         onData(Buffer.from(`${err.message}\n`));
-        if (child.pid === undefined) finish(-1, null);
+        if (child.pid === undefined) settle(-1, null);
       });
-      child.on('close', finish);
+      child.on('close', (code, signal) => void finish(code, signal));
     }),
   };
   live.add(handle);

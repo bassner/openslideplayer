@@ -60,7 +60,7 @@ function openPath(p: string) {
 
 function openCached(id: string) {
   const owner = owners.get(id);
-  if (owner && sessions.has(owner)) {
+  if (owner && sessions.has(owner) && !owner.closing) {
     owner.focus();
     return;
   }
@@ -170,6 +170,13 @@ ipcMain.handle('osp:shell', async (e, action: string, arg: unknown) => {
     default:
       return;
   }
+});
+
+// Files dropped on a deck page (see bridge.ts). Only deck windows may send this.
+ipcMain.on('osp:drop', (e, paths: unknown) => {
+  if (![...sessions].some((s) => s.ownsDeckPage(e.sender.id))) return;
+  if (!Array.isArray(paths)) return;
+  for (const p of paths) if (typeof p === 'string' && path.isAbsolute(p) && existsSync(p)) openPath(p);
 });
 
 async function clearCache() {

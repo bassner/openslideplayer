@@ -12,7 +12,8 @@ export type PresenterState = {
 export type BridgeMsg =
   | { kind: 'route'; slideId: string | null; path: string }
   | { kind: 'present'; active: boolean; warming: boolean }
-  | { kind: 'state'; slideId: string; state: PresenterState };
+  | { kind: 'state'; slideId: string; state: PresenterState }
+  | { kind: 'typing'; active: boolean };
 
 type Listener = (msg: BridgeMsg) => void;
 
@@ -21,7 +22,7 @@ let installed = false;
 
 function isBridgeMsg(msg: unknown): msg is BridgeMsg {
   const kind = (msg as { kind?: unknown } | null)?.kind;
-  return kind === 'route' || kind === 'present' || kind === 'state';
+  return kind === 'route' || kind === 'present' || kind === 'state' || kind === 'typing';
 }
 
 export function onBridge(contents: WebContents, listener: Listener): () => void {

@@ -1,11 +1,11 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { builtinModules } from 'node:module';
 import path from 'node:path';
 import semver from 'semver';
 import type { PreparedInfo } from './cache';
 import { declaredDeps, readPackageJson } from './detect';
-import { isJunkName } from './junk';
+import { isJunkName, ROOT_CACHE_DIRS } from './junk';
 import { run } from './run';
 
 export type Runtime = {
@@ -80,12 +80,13 @@ export function importedPackages(source: string): string[] {
 
 const SOURCE_EXT = /\.(tsx?|jsx?|mjs|cjs|mts|cts)$/;
 
-// Packages the deck's own code imports (slides, themes, config). Only those
-// need an install; tooling in devDependencies does not.
-export function scanImports(root: string): string[] {
-  const out = new Set<string>();
+// Calls `fn` with the text of every source file the deck itself has: slides,
+// themes, config and shared component folders (no node_modules, caches or
+// dot folders).
+export function forEachSource(root: string, fn: (text: string, file: string) => void): void {
+  const rootCaches = new Set(ROOT_CACHE_DIRS);
   const visit = (dir: string, depth: number) => {
-    if (depth > 8) return;
+    if (depth > 12) return;
     let names: string[] = [];
     try {
       names = readdirSync(dir);
@@ -94,25 +95,30 @@ export function scanImports(root: string): string[] {
     }
     for (const name of names) {
       const full = path.join(dir, name);
-      let stat: ReturnType<typeof statSync>;
+      let stat: ReturnType<typeof lstatSync>;
       try {
-        stat = statSync(full);
+        stat = lstatSync(full);
       } catch {
         continue;
       }
       if (stat.isDirectory()) {
-        if (!isJunkName(name, true) && !name.startsWith('.')) visit(full, depth + 1);
+        if (depth === 0 && rootCaches.has(name)) continue;
+        if (!isJunkName(name, true) && !name.startsWith('.') && name !== 'node_modules') visit(full, depth + 1);
       } else if (SOURCE_EXT.test(name) && stat.size < 4 * 1024 * 1024) {
-        for (const p of importedPackages(readFileSync(full, 'utf8'))) out.add(p);
+        fn(readFileSync(full, 'utf8'), full);
       }
     }
   };
-  for (const sub of ['slides', 'themes']) visit(path.join(root, sub), 0);
-  for (const name of readdirSync(root)) {
-    if (/^open-slide\.config\.[cm]?[jt]s$/.test(name)) {
-      for (const p of importedPackages(readFileSync(path.join(root, name), 'utf8'))) out.add(p);
-    }
-  }
+  visit(root, 0);
+}
+
+// Packages the deck's own source imports. Only those need an install; tooling
+// in devDependencies does not.
+export function scanImports(root: string): string[] {
+  const out = new Set<string>();
+  forEachSource(root, (text) => {
+    for (const p of importedPackages(text)) out.add(p);
+  });
   return [...out].sort();
 }
 

@@ -29,6 +29,21 @@ export type DeckMeta = {
 export class DeckCache {
   constructor(readonly root: string) {}
 
+  // Meta files are read-modify-written from several places (prepare, route
+  // saves, port). One queue per deck, and one for the alias file, so no
+  // update is lost.
+  private queues = new Map<string, Promise<unknown>>();
+
+  private serial<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.queues.get(key) ?? Promise.resolve();
+    const next = prev.then(task, task);
+    this.queues.set(
+      key,
+      next.catch(() => {}),
+    );
+    return next;
+  }
+
   get decksDir() {
     return path.join(this.root, 'decks');
   }
@@ -63,19 +78,26 @@ export class DeckCache {
     }
   }
 
-  async writeMeta(meta: DeckMeta): Promise<void> {
+  private async writeMetaNow(meta: DeckMeta): Promise<void> {
     const file = path.join(this.deckDir(meta.id), 'meta.json');
     await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(`${file}.tmp`, JSON.stringify(meta, null, 2));
-    await fs.rename(`${file}.tmp`, file);
+    const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(meta, null, 2));
+    await fs.rename(tmp, file);
   }
 
-  async updateMeta(id: string, patch: Partial<DeckMeta>): Promise<DeckMeta | null> {
-    const meta = this.readMeta(id);
-    if (!meta) return null;
-    const next = { ...meta, ...patch };
-    await this.writeMeta(next);
-    return next;
+  writeMeta(meta: DeckMeta): Promise<void> {
+    return this.serial(`meta:${meta.id}`, () => this.writeMetaNow(meta));
+  }
+
+  updateMeta(id: string, patch: Partial<DeckMeta>): Promise<DeckMeta | null> {
+    return this.serial(`meta:${id}`, async () => {
+      const meta = this.readMeta(id);
+      if (!meta) return null;
+      const next = { ...meta, ...patch };
+      await this.writeMetaNow(next);
+      return next;
+    });
   }
 
   isReady(id: string): boolean {
@@ -93,15 +115,18 @@ export class DeckCache {
     }
   }
 
-  async setAlias(key: string, id: string): Promise<void> {
-    let all: Record<string, string> = {};
-    try {
-      all = JSON.parse(await fs.readFile(this.aliasFile, 'utf8'));
-    } catch {}
-    all[key] = id;
-    await fs.mkdir(this.root, { recursive: true });
-    await fs.writeFile(`${this.aliasFile}.tmp`, JSON.stringify(all));
-    await fs.rename(`${this.aliasFile}.tmp`, this.aliasFile);
+  setAlias(key: string, id: string): Promise<void> {
+    return this.serial('aliases', async () => {
+      let all: Record<string, string> = {};
+      try {
+        all = JSON.parse(await fs.readFile(this.aliasFile, 'utf8'));
+      } catch {}
+      all[key] = id;
+      await fs.mkdir(this.root, { recursive: true });
+      const tmp = `${this.aliasFile}.${randomBytes(4).toString('hex')}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify(all));
+      await fs.rename(tmp, this.aliasFile);
+    });
   }
 
   // Moves a cleaned workspace from staging into the cache. An earlier copy of
@@ -157,9 +182,16 @@ export async function hashWorkspace(root: string): Promise<string> {
         await walk(full, relPath);
       } else if (e.isFile()) {
         if (isJunkName(e.name, false)) continue;
-        hash.update(`${relPath}\0`);
-        for await (const chunk of createReadStream(full)) hash.update(chunk as Buffer);
-        hash.update('\0');
+        // Length-prefixed path plus the file's own digest: unambiguous
+        // boundaries, so two different trees cannot share an id.
+        const name = Buffer.from(relPath, 'utf8');
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(name.length);
+        const fileHash = createHash('sha256');
+        for await (const chunk of createReadStream(full)) fileHash.update(chunk as Buffer);
+        hash.update(len);
+        hash.update(name);
+        hash.update(fileHash.digest());
       }
     }
   }

@@ -158,6 +158,14 @@ describe('findWorkspaces', () => {
 });
 
 describe('hashWorkspace', () => {
+  it('cannot be fooled by moving bytes between a file name and its content', async () => {
+    const a = tmp();
+    const b = tmp();
+    writeFileSync(path.join(a, 'x'), 'y\0z');
+    writeFileSync(path.join(b, 'x'), 'y');
+    writeFileSync(path.join(b, 'z'), '');
+    expect(await hashWorkspace(a)).not.toBe(await hashWorkspace(b));
+  });
   it('ignores junk and root caches but sees source changes', async () => {
     const a = tmp();
     mkdirSync(path.join(a, 'slides/x'), { recursive: true });

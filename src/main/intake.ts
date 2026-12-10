@@ -18,11 +18,11 @@ const S_IFLNK = 0o120000;
 export function safeEntryPath(fileName: string): string {
   const name = fileName.replace(/\\/g, '/');
   if (name.startsWith('/') || /^[a-zA-Z]:/.test(name) || name.includes('\0')) {
-    throw new IntakeError(`The zip contains an unsafe path: ${fileName}`);
+    throw new IntakeError(`The zip contains an unsafe path and was not opened (${fileName}).`);
   }
   const parts = name.split('/').filter((p) => p !== '' && p !== '.');
   if (parts.some((p) => p === '..')) {
-    throw new IntakeError(`The zip contains an unsafe path: ${fileName}`);
+    throw new IntakeError(`The zip contains an unsafe path and was not opened (${fileName}).`);
   }
   return parts.join('/');
 }
@@ -73,7 +73,12 @@ export async function extractZip(file: string, dest: string): Promise<void> {
     });
   } catch (err) {
     if (err instanceof IntakeError) throw err;
-    throw new IntakeError(`This zip file is damaged (${(err as Error).message}).`);
+    const message = (err as Error).message;
+    // yauzl's own name check fires before ours for `..` and absolute names.
+    if (/invalid relative path|absolute path|invalid characters in fileName/i.test(message)) {
+      throw new IntakeError(`The zip contains an unsafe path and was not opened (${message.replace(/^.*?: /, '')}).`);
+    }
+    throw new IntakeError(`This zip file is damaged (${message}).`);
   }
 
   async function handle(entry: yauzl.Entry) {
@@ -81,7 +86,7 @@ export async function extractZip(file: string, dest: string): Promise<void> {
     if (rel === '' || isJunkPath(rel)) return;
     const target = path.resolve(root, rel);
     if (target !== root && !target.startsWith(root + path.sep)) {
-      throw new IntakeError(`The zip contains an unsafe path: ${entry.fileName}`);
+      throw new IntakeError(`The zip contains an unsafe path and was not opened (${entry.fileName}).`);
     }
     const mode = (entry.externalFileAttributes >>> 16) & S_IFMT;
     if (mode === S_IFLNK) return;
