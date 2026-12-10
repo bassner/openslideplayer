@@ -1,0 +1,77 @@
+// Writes THIRD-PARTY-NOTICES.txt: the license texts of every package that
+// ships inside the app, either bundled into dist/ by esbuild or copied into
+// node_modules by electron-builder (production dependencies).
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const LICENSE_FILE = /^(licen[cs]e|copying|notice)(\.|-|$)/i;
+
+// "…/node_modules/@scope/name/lib/x.js" → "…/node_modules/@scope/name"
+export function packageRoot(file) {
+  const parts = file.split(/[\\/]/);
+  const i = parts.lastIndexOf('node_modules');
+  if (i < 0) return null;
+  const len = parts[i + 1]?.startsWith('@') ? 3 : 2;
+  return parts.length > i + len ? parts.slice(0, i + len).join(path.sep) : null;
+}
+
+function repoUrl(pkg) {
+  const r = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
+  if (!r) return pkg.homepage ?? null;
+  if (/^[\w-]+\/[\w.-]+$/.test(r)) return `https://github.com/${r}`;
+  return r.replace(/^git\+/, '').replace(/^git:\/\//, 'https://').replace(/\.git$/, '');
+}
+
+// Upstream license texts for packages that ship without a license file,
+// named like "@scope+name.txt".
+const FALLBACK_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'packaging', 'licenses');
+
+export function noticeFor(dir, fallbackDir = FALLBACK_DIR) {
+  const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  const license = typeof pkg.license === 'string' ? pkg.license : (pkg.license?.type ?? 'not stated');
+  const repo = repoUrl(pkg);
+  const lines = [`${pkg.name} ${pkg.version}`, `License: ${license}`];
+  if (repo) lines.push(`Source: ${repo}`);
+  const files = readdirSync(dir).filter((f) => LICENSE_FILE.test(f)).sort();
+  // MPL-2.0 §3.2: say where the source of this exact version is.
+  if (/MPL/.test(license) && repo) lines.push(`Source of this version: ${repo}/tree/v${pkg.version}`);
+  if (files.length === 0) {
+    const fallback = path.join(fallbackDir, `${pkg.name.replace('/', '+')}.txt`);
+    if (!existsSync(fallback)) throw new Error(`${pkg.name} ships no license file: add its upstream license text as ${fallback}`);
+    lines.push('', `The package ships no license file. ${readFileSync(fallback, 'utf8').trimEnd()}`);
+  }
+  for (const f of files) lines.push('', readFileSync(path.join(dir, f), 'utf8').trimEnd());
+  return { name: pkg.name, version: pkg.version, text: lines.join('\n') };
+}
+
+function productionPackages(root) {
+  const out = execFileSync('npm', ['ls', '--omit=dev', '--all', '--parseable'], { cwd: root, encoding: 'utf8' });
+  return out.split('\n').filter((p) => p && p !== root && existsSync(path.join(p, 'package.json')));
+}
+
+const HEADER = `OpenSlidePlayer is free software under the GNU Affero General Public License 3.0
+(LICENSE.txt next to this file). Source code: https://github.com/bassner/openslideplayer
+
+OpenSlidePlayer includes the software below. Each part keeps its own license.
+
+Also inside the app, with their license files:
+- Electron: LICENSE.electron.txt and Chromium: LICENSES.chromium.html (Contents/Resources)
+- Node.js: node/LICENSE (Contents/Resources); npm and corepack keep their license files in node/lib/node_modules
+`;
+
+export function writeNotices(root, bundledFiles, outFile) {
+  const dirs = new Set(productionPackages(root));
+  for (const f of bundledFiles) {
+    const dir = packageRoot(path.resolve(root, f));
+    if (dir && existsSync(path.join(dir, 'package.json'))) dirs.add(dir);
+  }
+  const notices = [...dirs].map((d) => noticeFor(d));
+  const seen = new Set();
+  const unique = notices
+    .filter((n) => !seen.has(`${n.name}@${n.version}`) && seen.add(`${n.name}@${n.version}`))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+  const sep = `\n\n${'='.repeat(78)}\n\n`;
+  writeFileSync(outFile, HEADER + sep + unique.map((n) => n.text).join(sep) + '\n');
+  return unique.length;
+}

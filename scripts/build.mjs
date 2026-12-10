@@ -2,14 +2,15 @@ import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { writeNotices } from './notices.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'dist');
 rmSync(out, { recursive: true, force: true });
 
-const common = { bundle: true, sourcemap: 'linked', logLevel: 'warning', target: 'chrome140' };
+const common = { bundle: true, metafile: true, sourcemap: 'linked', logLevel: 'warning', target: 'chrome140' };
 
-await Promise.all([
+const results = await Promise.all([
   build({
     ...common,
     entryPoints: [path.join(root, 'src/main/main.ts')],
@@ -40,4 +41,6 @@ await Promise.all([
 
 mkdirSync(path.join(out, 'shell'), { recursive: true });
 for (const f of ['index.html', 'shell.css']) cpSync(path.join(root, 'src/shell', f), path.join(out, 'shell', f));
-console.log('built dist/');
+const bundled = results.flatMap((r) => Object.keys(r.metafile.inputs));
+const count = writeNotices(root, bundled, path.join(out, 'THIRD-PARTY-NOTICES.txt'));
+console.log(`built dist/ (${count} third-party packages in THIRD-PARTY-NOTICES.txt)`);
