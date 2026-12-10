@@ -16,7 +16,7 @@ const RELEASES_PAGE = 'https://github.com/bassner/openslideplayer/releases/lates
 const FIRST_CHECK_MS = 2 * 60_000;
 const CHECK_EVERY_MS = 6 * 60 * 60_000;
 
-type Hooks = { changed: () => void; showRunning: () => boolean };
+type Hooks = { changed: () => void; showRunning: () => boolean; quitting: () => boolean };
 
 let hooks: Hooks | null = null;
 let ready: string | null = null;
@@ -52,6 +52,8 @@ function canReplaceApp(): boolean {
 function tell(message: string, detail: string, withReleasePage = false, more = false) {
   if (!manual) return;
   manual = more;
+  // An alert would hold up quitting until someone answers it.
+  if (hooks?.quitting()) return;
   const buttons = withReleasePage ? ['Open Release Page', 'OK'] : ['OK'];
   const show = () =>
     void dialog
@@ -65,7 +67,7 @@ let waiting: (() => void) | null = null;
 export function showEnded() {
   const show = waiting;
   waiting = null;
-  show?.();
+  if (!hooks?.quitting()) show?.();
 }
 
 function failed(err: unknown) {
@@ -124,6 +126,7 @@ export function startUpdater(h: Hooks) {
   squirrel.on('update-downloaded', () => {
     busy = false;
     manual = false;
+    waiting = null; // "is being downloaded" is no longer true
     ready = candidate ?? 'A new version';
     hooks?.changed();
   });

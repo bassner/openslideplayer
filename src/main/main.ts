@@ -327,6 +327,7 @@ if (!app.requestSingleInstanceLock()) {
         welcome?.webContents.send('osp:update-changed');
       },
       showRunning: () => activeShow !== null,
+      quitting: () => quitting,
     });
     readyToOpen = true;
     for (const p of [...pending.splice(0), ...argvPaths(process.argv)]) openPath(p);

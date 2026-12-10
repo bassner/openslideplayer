@@ -1,4 +1,4 @@
-import { readdirSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -7,9 +7,13 @@ import path from 'node:path';
 // lives in the temp folder under these names and is removed here.
 // Test decks passed in with OSP_FIXTURES (not made by setup.ts) stay.
 export default function teardown() {
-  const keep = process.env.OSP_FIXTURES && !process.env.OSP_FIXTURES_MADE ? path.resolve(process.env.OSP_FIXTURES) : null;
+  const given = process.env.OSP_FIXTURES && !process.env.OSP_FIXTURES_MADE ? process.env.OSP_FIXTURES : null;
+  const keep = given && existsSync(given) ? realpathSync(given) : null;
   for (const name of readdirSync(tmpdir())) {
-    const dir = path.join(tmpdir(), name);
-    if (/^osp-(e2e|offline|quit|fixtures|test)-/.test(name) && dir !== keep) rmSync(dir, { recursive: true, force: true });
+    // Unit tests (osp-test-) clean up after themselves and may run at the same time.
+    if (!/^osp-(e2e|offline|quit|fixtures)-/.test(name)) continue;
+    const dir = realpathSync(path.join(tmpdir(), name));
+    if (keep && (keep === dir || keep.startsWith(dir + path.sep))) continue;
+    rmSync(dir, { recursive: true, force: true });
   }
 }

@@ -110,7 +110,7 @@ else
   # TypeScript is in its out/*.js.map, field sourcesContent); FFmpeg, which
   # Electron ships as libffmpeg.dylib, at the revision Chromium pins; Electron's
   # source with its FFmpeg patches and build settings.
-  git archive --format=tar.gz --prefix="openslideplayer-$version/" -o "$out/$source" HEAD
+  git archive --format=tar.gz --prefix="openslideplayer-$version/" -o "$out/$source" "$source_sha"
   mkdir -p "$work/packages"
   while read -r spec; do
     [[ -n "$spec" ]] && npm pack --silent "$spec" --pack-destination "$work/packages" >/dev/null
@@ -188,7 +188,8 @@ if [[ "$state" == false ]]; then
   echo "release: $tag is already published; checking it"
   verify_remote
 else
-  git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag -a "$tag" -m "OpenSlidePlayer $version"
+  [[ "$(git rev-parse HEAD)" == "$source_sha" ]] || die "the checkout moved from $source_sha during the release"
+  git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag -a "$tag" -m "OpenSlidePlayer $version" "$source_sha"
   remote=$(git ls-remote origin "refs/tags/$tag^{}" | awk '{print $1}')
   if [[ -z "$remote" ]]; then
     git push origin "refs/tags/$tag"
