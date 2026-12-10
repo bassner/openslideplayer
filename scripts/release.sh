@@ -35,7 +35,11 @@ out="release"
 app="$out/mac-arm64/OpenSlidePlayer.app"
 dmg="OpenSlidePlayer-$version-arm64.dmg"
 zip="OpenSlidePlayer-$version-arm64-mac.zip"
-assets=("$dmg" "$zip" "$zip.blockmap" latest-mac.yml SHA256SUMS)
+source="OpenSlidePlayer-$version-source.tar.gz"
+packages="OpenSlidePlayer-$version-bundled-packages.tar.gz"
+ffmpeg="OpenSlidePlayer-$version-ffmpeg-source.tar.gz"
+electron="OpenSlidePlayer-$version-electron-source.tar.gz"
+assets=("$dmg" "$zip" "$zip.blockmap" latest-mac.yml "$source" "$packages" "$ffmpeg" "$electron" SHA256SUMS)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -91,7 +95,26 @@ else
   codesign --force --sign "$identity" --timestamp "$out/$dmg"
   notarize "$out/$dmg"
   xcrun stapler staple "$out/$dmg"
-  (cd "$out" && shasum -a 256 "${assets[@]:0:4}" > SHA256SUMS)
+  # Source downloads beside the binaries (AGPL section 6, LGPL 2.1 section 4):
+  # OSP at this commit; the npm packages compiled into it (electron-updater's
+  # TypeScript is in its out/*.js.map, field sourcesContent); FFmpeg, which
+  # Electron ships as libffmpeg.dylib, at the revision Chromium pins; Electron's
+  # source with its FFmpeg patches and build settings.
+  git archive --format=tar.gz --prefix="openslideplayer-$version/" -o "$out/$source" HEAD
+  mkdir -p "$work/packages"
+  while read -r spec; do
+    [[ -n "$spec" ]] && npm pack --silent "$spec" --pack-destination "$work/packages" >/dev/null
+  done < dist/bundled-packages.txt
+  tar -czf "$out/$packages" -C "$work" packages
+  electron_version=$(node -p 'require("./node_modules/electron/package.json").version')
+  chrome_version=$(ELECTRON_RUN_AS_NODE=1 "$(node -p 'require("electron")')" -p process.versions.chrome)
+  ffmpeg_rev=$(curl -fsSL "https://chromium.googlesource.com/chromium/src/+/refs/tags/$chrome_version/DEPS?format=TEXT" | base64 -d |
+    sed -nE "s/^[[:space:]]*'ffmpeg_revision': '([0-9a-f]{40})'.*/\1/p")
+  [[ ${#ffmpeg_rev} -eq 40 ]] || die "cannot find the FFmpeg revision of Chromium $chrome_version"
+  curl -fsSL -o "$out/$ffmpeg" "https://chromium.googlesource.com/chromium/third_party/ffmpeg/+archive/$ffmpeg_rev.tar.gz"
+  curl -fsSL -o "$out/$electron" "https://codeload.github.com/electron/electron/tar.gz/refs/tags/v$electron_version"
+  printf '%s %s %s\n' "$electron_version" "$chrome_version" "$ffmpeg_rev" > "$out/third-party-versions"
+  (cd "$out" && shasum -a 256 "${assets[@]:0:${#assets[@]}-1}" > SHA256SUMS)
   printf '%s' "$source_sha" > "$out/build-key"
 fi
 
@@ -162,8 +185,20 @@ else
     [[ "$remote" == "$source_sha" ]] || die "tag $tag on origin points to $remote, not $source_sha"
   fi
   if [[ "$state" == absent ]]; then
-    printf 'OpenSlidePlayer %s for Macs with Apple silicon (macOS 13.5 or later).\n\nSource code of this build: https://github.com/%s/tree/%s (GNU AGPL 3.0); dependency versions in its package-lock.json.\n' \
-      "$version" "$repo" "$tag" > "$work/notes.md"
+    read -r electron_version chrome_version ffmpeg_rev < "$out/third-party-versions"
+    cat > "$work/notes.md" <<NOTES
+OpenSlidePlayer $version for Macs with Apple silicon (macOS 13.5 or later).
+
+Install: open the DMG and drag OpenSlidePlayer to Applications, or \`brew install --cask bassner/tap/openslideplayer\`.
+
+**Source code** (OpenSlidePlayer is free software under the GNU AGPL 3.0):
+- \`$source\`: OpenSlidePlayer at this release (also https://github.com/$repo/tree/$tag). Build steps in its README.
+- \`$packages\`: the npm packages compiled into the app, as published. electron-updater's TypeScript is in its \`out/*.js.map\` files (field \`sourcesContent\`).
+- \`$ffmpeg\`: FFmpeg (LGPL 2.1), which Electron $electron_version ships as \`libffmpeg.dylib\`: Chromium $chrome_version's revision $ffmpeg_rev.
+- \`$electron\`: Electron $electron_version source, with its FFmpeg patches and build settings.
+
+The other packages inside the app keep their files as published; all licenses are in the app under Help → Third-Party Licenses.
+NOTES
     gh release create "$tag" -R "$repo" --draft --verify-tag --title "OpenSlidePlayer $version" --notes-file "$work/notes.md"
   fi
   have=$(gh release view "$tag" -R "$repo" --json assets -q '.assets[].name')

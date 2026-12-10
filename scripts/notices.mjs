@@ -75,12 +75,19 @@ Also inside the app, with their license files:
 `;
 }
 
+// Also writes bundled-packages.txt (name@version of each package compiled into
+// dist/), for the release's source download.
 export function writeNotices(root, bundledFiles, outFile) {
   const dirs = new Set(productionPackages(root));
+  const bundled = new Set();
   for (const f of bundledFiles) {
     const dir = packageRoot(path.resolve(root, f));
-    if (dir && existsSync(path.join(dir, 'package.json'))) dirs.add(dir);
+    if (!dir || !existsSync(path.join(dir, 'package.json'))) continue;
+    dirs.add(dir);
+    const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    bundled.add(`${pkg.name}@${pkg.version}`);
   }
+  writeFileSync(path.join(path.dirname(outFile), 'bundled-packages.txt'), [...bundled].sort().join('\n') + '\n');
   const notices = [...dirs].map((d) => noticeFor(d));
   const seen = new Set();
   const unique = notices
