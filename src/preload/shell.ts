@@ -14,5 +14,6 @@ contextBridge.exposeInMainWorld('osp', {
   onLog: (l: Listener<string>) => on('osp:log', l),
   onLogReset: (l: Listener<void>) => on('osp:log-reset', l),
   onRecentChanged: (l: Listener<void>) => on('osp:recent-changed', l),
+  onUpdateChanged: (l: Listener<void>) => on('osp:update-changed', l),
   pathForFile: (file: File) => webUtils.getPathForFile(file),
 });

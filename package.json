@@ -4,6 +4,13 @@
   "version": "0.1.0",
   "private": true,
   "description": "Open any open-slide deck like a normal Mac app and present it like Keynote.",
+  "license": "AGPL-3.0-only",
+  "author": "Patrick Bassner",
+  "homepage": "https://github.com/bassner/openslideplayer",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bassner/openslideplayer.git"
+  },
   "main": "dist/main/main.js",
   "type": "commonjs",
   "scripts": {
@@ -14,7 +21,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "pack": "npm run fetch-node && npm run build && electron-builder --dir",
-    "dist": "npm run fetch-node && npm run build && electron-builder --mac dmg --arm64"
+    "dist": "npm run fetch-node && npm run build && electron-builder --mac --arm64 --publish never"
   },
   "dependencies": {
     "@open-slide/core": "2.6.0"
@@ -26,6 +33,7 @@
     "@types/yauzl": "3.4.0",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
+    "electron-updater": "6.8.12",
     "esbuild": "0.28.2",
     "semver": "7.8.6",
     "typescript": "7.0.2",
@@ -38,7 +46,7 @@
   "build": {
     "appId": "app.openslideplayer",
     "productName": "OpenSlidePlayer",
-    "copyright": "OpenSlidePlayer",
+    "copyright": "Copyright © 2026 Patrick Bassner",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -59,12 +67,26 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "dist/THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
+      },
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
       }
     ],
     "mac": {
       "target": [
         {
           "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
           "arch": [
             "arm64"
           ]
@@ -98,10 +120,17 @@
             ]
           }
         ]
-      }
+      },
+      "minimumSystemVersion": "13.5"
     },
     "dmg": {
-      "title": "OpenSlidePlayer"
+      "title": "OpenSlidePlayer",
+      "writeUpdateInfo": false
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "bassner",
+      "repo": "openslideplayer"
     }
   }
 }

@@ -194,6 +194,24 @@ kbd {
   color: var(--text-2);
 }
 
+.update {
+  -webkit-app-region: no-drag;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.update .btn:disabled {
+  opacity: 0.5;
+}
+
 .dropzone {
   -webkit-app-region: no-drag;
   margin-top: 28px;

@@ -7,8 +7,15 @@ import { assetPath, getRuntime } from './paths';
 import { killAllRuns } from './run';
 import type { Show } from './show';
 import { homeWorkArea, reveal, TEST } from './test-env';
+import { checkNow, installAndRestart, startUpdater, updateReady, updatesEnabled } from './updater';
 
 app.setName('OpenSlidePlayer');
+// The license notices AGPL section 5(d) asks for, in the About window.
+app.setAboutPanelOptions({
+  copyright: 'Copyright © 2026 Patrick Bassner',
+  credits:
+    'Free software under the GNU Affero General Public License 3.0, without any warranty. Source code: https://github.com/bassner/openslideplayer. Licenses: Help menu.',
+});
 
 const sessions = new Set<DeckSession>();
 const owners = new Map<string, DeckSession>();
@@ -43,10 +50,12 @@ const ctx: AppContext = {
   setActiveShow(show) {
     activeShow = show;
     refreshMenu();
+    welcome?.webContents.send('osp:update-changed');
   },
 };
 
 function openPath(p: string) {
+  if (quitting) return;
   if (!readyToOpen) {
     pending.push(p);
     return;
@@ -59,6 +68,7 @@ function openPath(p: string) {
 }
 
 function openCached(id: string) {
+  if (quitting) return;
   const owner = owners.get(id);
   if (owner && sessions.has(owner) && !owner.closing) {
     owner.focus();
@@ -164,6 +174,10 @@ ipcMain.handle('osp:shell', async (e, action: string, arg: unknown) => {
       return recentDecks();
     case 'recent':
       return recentDecks();
+    case 'update':
+      return { ready: updateReady(), showRunning: activeShow !== null };
+    case 'restart-to-update':
+      return restartToUpdate();
     case 'reveal-source':
       if (typeof arg === 'string' && existsSync(arg)) shell.showItemInFolder(arg);
       return;
@@ -194,10 +208,32 @@ async function clearCache() {
   welcome?.webContents.send('osp:recent-changed');
 }
 
+// In the app: Contents/Resources. In development: dist/ (or relative to it).
+function licensesPath(file: string, devFile = file) {
+  return app.isPackaged ? path.join(process.resourcesPath, file) : assetPath(devFile);
+}
+
 function refreshMenu() {
   const showRunning = activeShow !== null;
   const template: MenuItemConstructorOptions[] = [
-    { role: 'appMenu' },
+    {
+      role: 'appMenu',
+      submenu: [
+        { role: 'about' },
+        ...(updatesEnabled() ? [{ label: 'Check for Updates…', click: () => checkNow() }] : []),
+        ...(updateReady()
+          ? [{ label: `Restart to Update to ${updateReady()}`, enabled: !showRunning, click: () => restartToUpdate() }]
+          : []),
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
     {
       label: 'File',
       submenu: [
@@ -238,7 +274,12 @@ function refreshMenu() {
     { role: 'windowMenu' },
     {
       role: 'help',
-      submenu: [{ label: 'open-slide Documentation', click: () => void shell.openExternal('https://open-slide.dev/docs') }],
+      submenu: [
+        { label: 'open-slide Documentation', click: () => void shell.openExternal('https://open-slide.dev/docs') },
+        { type: 'separator' },
+        { label: 'License (GNU AGPL 3.0)', click: () => void shell.openPath(licensesPath('LICENSE.txt', '../LICENSE')) },
+        { label: 'Third-Party Licenses', click: () => void shell.openPath(licensesPath('THIRD-PARTY-NOTICES.txt')) },
+      ],
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -279,6 +320,12 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await cache.clearStaging();
     refreshMenu();
+    startUpdater({
+      changed: () => {
+        refreshMenu();
+        welcome?.webContents.send('osp:update-changed');
+      },
+    });
     readyToOpen = true;
     for (const p of [...pending.splice(0), ...argvPaths(process.argv)]) openPath(p);
     if (sessions.size === 0) showWelcome();
@@ -298,13 +345,25 @@ app.on('window-all-closed', () => {
   // A Mac app stays open without windows; the Dock icon brings the welcome window back.
 });
 
+// Stops every deck and its processes before anything quits.
+function shutDown(): Promise<unknown> {
+  quitting = true;
+  activeShow?.end();
+  return Promise.allSettled([...[...sessions].map((s) => s.dispose()), killAllRuns()]);
+}
+
+// Electron's quitAndInstall closes the windows before before-quit, so the
+// decks are stopped here first. Never during a show.
+async function restartToUpdate() {
+  if (!updateReady() || activeShow !== null || quitting) return;
+  await shutDown();
+  installAndRestart();
+}
+
 // Electron does not wait for async before-quit work, so quitting is held
 // until every owned process is gone, then started again.
 app.on('before-quit', (e) => {
   if (quitting) return;
   e.preventDefault();
-  quitting = true;
-  activeShow?.end();
-  const all = [...sessions];
-  void Promise.allSettled([...all.map((s) => s.dispose()), killAllRuns()]).then(() => app.quit());
+  void shutDown().then(() => app.quit());
 });

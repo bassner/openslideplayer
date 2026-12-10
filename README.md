@@ -9,10 +9,19 @@ No Node, no terminal, no `npm install`. OSP brings its own open-slide and Node.j
 
 ## Install
 
-1. Open `OpenSlidePlayer-<version>-arm64.dmg` and drag **OpenSlidePlayer** to **Applications**.
-2. Start it from Applications. (A build that is not notarized: right-click the app → **Open** the first time.)
+With [Homebrew](https://brew.sh):
 
-Apple Silicon Macs only.
+```bash
+brew install --cask bassner/tap/openslideplayer
+```
+
+Or download `OpenSlidePlayer-<version>-arm64.dmg` from the [latest release](https://github.com/bassner/openslideplayer/releases/latest), open it and drag **OpenSlidePlayer** to **Applications**.
+
+Apple Silicon Macs with macOS 13.5 or later.
+
+### Updates
+
+OSP checks for a new release 2 minutes after it starts and then every 6 hours (one request to GitHub). It downloads the update in the background and checks it: the download must match the SHA-512 in the release, and macOS checks that the new app is signed by the same developer. Then **OpenSlidePlayer → Restart to Update** appears (also in the welcome window). It is not available during a show. If you do not restart, the update installs the next time you quit OSP. **OpenSlidePlayer → Check for Updates…** checks at once. Homebrew leaves updates to the app.
 
 ## Open a deck
 
@@ -108,17 +117,18 @@ End-to-end tests drive the packaged app on two [BetterDisplay](https://betterdis
 npx playwright test   # builds the test decks in a temp folder (needs internet), deletes everything afterwards
 ```
 
-Notarized release (uses a `notarytool` keychain profile, made once with `xcrun notarytool store-credentials`):
+Release (signed, notarized, published on GitHub, cask updated in [bassner/homebrew-tap](https://github.com/bassner/homebrew-tap)):
 
 ```bash
-npm run pack                                                     # signed .app
-ditto -c -k --keepParent release/mac-arm64/OpenSlidePlayer.app /tmp/osp.zip
-xcrun notarytool submit /tmp/osp.zip --keychain-profile "$NOTARY_PROFILE" --wait
-xcrun stapler staple release/mac-arm64/OpenSlidePlayer.app
-npx electron-builder --mac dmg --arm64 --prepackaged release/mac-arm64/OpenSlidePlayer.app -c.mac.identity=null -c.mac.notarize=false
-codesign --sign "Developer ID Application: Patrick Bassner (Z64428558B)" --timestamp release/OpenSlidePlayer-0.1.0-arm64.dmg
-xcrun notarytool submit release/OpenSlidePlayer-0.1.0-arm64.dmg --keychain-profile "$NOTARY_PROFILE" --wait
-xcrun stapler staple release/OpenSlidePlayer-0.1.0-arm64.dmg
+# set "version" in package.json, commit, push
+scripts/release.sh            # builds and checks everything, publishes nothing
+scripts/release.sh --publish  # then: tag, GitHub release, Homebrew cask
 ```
 
-(electron-builder's own `APPLE_KEYCHAIN` + `APPLE_KEYCHAIN_PROFILE` route did not find this profile, so the steps run by hand.)
+It needs the Developer ID certificate in the keychain, a `notarytool` keychain profile (`NOTARY_PROFILE`, made once with `xcrun notarytool store-credentials`) and `gh` logged in.
+
+## License
+
+OpenSlidePlayer is free software under the [GNU Affero General Public License 3.0](LICENSE) (AGPL-3.0-only).
+
+OSP is not made by or affiliated with the open-slide project. It ships the unchanged `@open-slide/core` package (MIT, © 2026 Yiwei Ho), Electron, Node.js and other open-source packages under their own licenses. The app lists all of them in **Help → Third-Party Licenses** (`THIRD-PARTY-NOTICES.txt`, made by `npm run build`).

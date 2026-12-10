@@ -16,6 +16,7 @@ type ShellState = {
   displays: number;
 };
 type Recent = { id: string; name: string; lastOpened: number; source: string };
+type Update = { ready: string | null; showRunning: boolean };
 type Anchor = { x: number; y: number };
 
 declare global {
@@ -26,6 +27,7 @@ declare global {
       onLog: (l: (text: string) => void) => () => void;
       onLogReset: (l: () => void) => () => void;
       onRecentChanged: (l: () => void) => () => void;
+      onUpdateChanged: (l: () => void) => () => void;
       pathForFile: (file: File) => string;
     };
   }
@@ -120,7 +122,7 @@ function setupDrop() {
 
 // --- welcome ---------------------------------------------------------------
 
-function renderWelcome(recent: Recent[]) {
+function renderWelcome(recent: Recent[], update: Update) {
   const list = recent.length
     ? h(
         'div',
@@ -133,7 +135,7 @@ function renderWelcome(recent: Recent[]) {
             html: ICONS.x,
             onclick: async (e: Event) => {
               e.stopPropagation();
-              renderWelcome((await window.osp.invoke('forget-recent', r.id)) as Recent[]);
+              renderWelcome((await window.osp.invoke('forget-recent', r.id)) as Recent[], update);
             },
           });
           return h(
@@ -177,6 +179,22 @@ function renderWelcome(recent: Recent[]) {
             h('kbd', {}, '⌘O'),
           ),
         ),
+        update.ready &&
+          h(
+            'div',
+            { class: 'update' },
+            `OpenSlidePlayer ${update.ready} is ready`,
+            h(
+              'button',
+              {
+                class: 'btn',
+                disabled: update.showRunning,
+                title: update.showRunning ? 'Available after the show' : '',
+                onclick: () => void window.osp.invoke('restart-to-update'),
+              },
+              'Restart to Update',
+            ),
+          ),
       ),
       h(
         'section',
@@ -198,8 +216,10 @@ function renderWelcome(recent: Recent[]) {
 
 async function welcome() {
   setupDrop();
-  const load = async () => renderWelcome((await window.osp.invoke('recent')) as Recent[]);
+  const load = async () =>
+    renderWelcome((await window.osp.invoke('recent')) as Recent[], (await window.osp.invoke('update')) as Update);
   window.osp.onRecentChanged(() => void load());
+  window.osp.onUpdateChanged(() => void load());
   window.addEventListener('focus', () => void load());
   await load();
 }
