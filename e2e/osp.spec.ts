@@ -14,7 +14,7 @@ import {
   muted,
   descendants,
   evalIn,
-  FIXTURES,
+  fixtures,
   key,
   launch,
   newUserData,
@@ -32,8 +32,8 @@ import {
   waitFor,
 } from './harness';
 
-const deck = (name: string) => path.join(FIXTURES, 'decks', name);
-const zip = (name: string) => path.join(FIXTURES, 'zips', name);
+const deck = (name: string) => path.join(fixtures(), 'decks', name);
+const zip = (name: string) => path.join(fixtures(), 'zips', name);
 
 function listing(dir: string): string[] {
   const out: string[] = [];

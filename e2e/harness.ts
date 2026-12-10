@@ -7,7 +7,8 @@ import { _electron, type ElectronApplication } from '@playwright/test';
 export const APP =
   process.env.OSP_APP ??
   path.resolve('release/mac-arm64/OpenSlidePlayer.app/Contents/MacOS/OpenSlidePlayer');
-export const FIXTURES = process.env.OSP_FIXTURES ?? path.resolve('e2e-fixtures');
+// Set by setup.ts (generated test decks in a temp folder) or by the caller.
+export const fixtures = () => process.env.OSP_FIXTURES ?? path.resolve('e2e-fixtures');
 export const EVIDENCE = process.env.OSP_EVIDENCE ?? path.resolve('test-results/evidence');
 // Display names (Electron `display.label`) the tests use as laptop and projector.
 // Defaults are BetterDisplay virtual screens; real displays work too.

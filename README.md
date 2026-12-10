@@ -105,8 +105,7 @@ npm run dist           # signed .dmg in release/
 End-to-end tests drive the packaged app on two [BetterDisplay](https://betterdisplay.pro) virtual screens named `OSP-Test-Laptop` and `OSP-Test-Projector`, so they never cover the real screen:
 
 ```bash
-node e2e/make-fixtures.mjs /tmp/osp-fixtures      # test decks and zips (needs internet once)
-OSP_FIXTURES=/tmp/osp-fixtures npx playwright test
+npx playwright test   # builds the test decks in a temp folder (needs internet), deletes everything afterwards
 ```
 
 Notarization runs when electron-builder finds Apple credentials in the environment: `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, an App Store Connect API key (`APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`), or `APPLE_KEYCHAIN` + `APPLE_KEYCHAIN_PROFILE`. Without them the app is signed but not notarized.
