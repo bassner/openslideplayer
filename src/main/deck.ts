@@ -93,6 +93,8 @@ export class DeckSession {
   private route: { slideId: string | null; path: string } = { slideId: null, path: '/' };
   private deckState: PresenterState | null = null;
   private handoff = false;
+  // The deck page's own Player (present mode) is on screen, as its preload reports.
+  private deckPresent = false;
   private state: ShellState = {
     mode: 'preparing',
     title: 'OpenSlidePlayer',
@@ -497,7 +499,9 @@ export class DeckSession {
       this.saveRoute(msg.path);
     } else if (msg.kind === 'state') {
       this.deckState = msg.state;
-    } else if (msg.kind === 'present' && msg.active) {
+    } else if (msg.kind === 'present') {
+      this.deckPresent = msg.active;
+      if (!msg.active) return;
       // open-slide's own Present button (or F, Enter, P) started present mode
       // inside the deck window. Only OSP's audience window may run a Player:
       // hand over to a show, or leave if one already runs.
@@ -531,7 +535,7 @@ export class DeckSession {
     // Only a confirmed exit starts the show.
     const isActive = () =>
       Promise.race([
-        contents.executeJavaScript('document.querySelector("[data-osd-chrome]") !== null', true).catch(() => false),
+        contents.executeJavaScript('document.querySelector("[data-osd-chrome]") !== null', true).catch(() => true),
         new Promise<boolean>((r) => setTimeout(() => r(true), 500)),
       ]) as Promise<boolean>;
     const tick = async () => {
@@ -640,8 +644,16 @@ export class DeckSession {
     }
     this.set({ show: 'starting', showError: null });
     await this.settle();
-    // A hand-off that began meanwhile (P pressed while waiting) starts the show itself.
-    if (this.closed || this.state.mode !== 'ready' || !this.deckId || this.ctx.activeShow() || (this.handoff && !fromHandOff)) {
+    // A hand-off that began meanwhile (P pressed while waiting) starts the show
+    // itself, and the deck page's own Player must be gone (as its page reports;
+    // the hand-off has its own confirmed check, the report can lag 250 ms).
+    if (
+      this.closed ||
+      this.state.mode !== 'ready' ||
+      !this.deckId ||
+      this.ctx.activeShow() ||
+      (!fromHandOff && (this.handoff || this.deckPresent))
+    ) {
       this.set({ show: 'idle' });
       return;
     }
