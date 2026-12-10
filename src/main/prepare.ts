@@ -7,6 +7,7 @@ import type { PreparedInfo } from './cache';
 import { declaredDeps, readPackageJson } from './detect';
 import { isJunkName, ROOT_CACHE_DIRS } from './junk';
 import { run } from './run';
+import { rangeCanBeSupported, unsupportedMessage } from './support';
 
 export type Runtime = {
   nodeBin: string;
@@ -278,6 +279,9 @@ export async function prepareWorkspace(
       prepared: { core: 'bundled', coreVersion: rt.coreVersion, installedWith: null, at: Date.now() },
       notices,
     };
+  }
+  if (plan.needsOwnCore && plan.wantedCore && !rangeCanBeSupported(plan.wantedCore, rt.coreVersion)) {
+    throw new PrepareError(unsupportedMessage(plan.wantedCore, rt.coreVersion));
   }
   if (plan.missing.length) log(`The deck imports: ${plan.missing.join(', ')}\n`);
   if (plan.needsOwnCore) log(`The deck asks for @open-slide/core ${plan.wantedCore}; OpenSlidePlayer ships ${rt.coreVersion}, so the deck's own version is installed.\n`);

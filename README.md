@@ -95,7 +95,7 @@ An open-slide workspace can hold several presentations (`slides/<name>/`).
 - Things a slide loads from the internet while it runs (web fonts, images, videos, embeds, APIs) need the internet during the talk, just like in a browser.
 - A deck that shows a live demo from another computer on your network (for example `http://10.20.0.5:8080`) needs macOS's **Local Network** permission. OSP asks for it when such a deck opens, so the question comes before the talk, not on stage. Answer **Allow**. You can change it later in System Settings → Privacy & Security → Local Network.
 - Decks made with bun are installed with npm (bun is not bundled).
-- A deck that asks for a different open-slide version than OSP ships (2.6.0) installs and runs its own version. That needs the internet the first time.
+- Each OSP version supports a fixed range of open-slide versions: this one ships open-slide 2.6.0 and supports 2.0.0 to 2.6.0 (`src/main/support.ts`). A deck that asks for another version in that range installs and runs its own version, which needs the internet the first time. A deck for a newer open-slide 2 opens with a warning (**Note** in the toolbar). Decks for an older open-slide, or for another major version, do not open.
 - If OSP is force-quit during a package install, that install can keep running until it finishes.
 - A clicker only reaches OSP while OSP is the active app.
 - Multi-display behavior was tested with virtual displays. Test once with your real projector before a talk.

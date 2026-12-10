@@ -4,6 +4,7 @@ import { BaseWindow, clipboard, dialog, Menu, WebContentsView } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState } from './bridge-hub';
 import { type DeckCache, type DeckMeta, hashFile, hashWorkspace, removeRootCaches } from './cache';
 import { patchCore } from './core-patch';
+import { coreSupport, newerMessage, unsupportedMessage } from './support';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
 import { copyFolder, extractZip, IntakeError, inputKind } from './intake';
 import { askForLocalNetwork, deckLanHosts } from './lan';
@@ -410,6 +411,17 @@ export class DeckSession {
 
     this.step('Starting open-slide…');
     const core = meta.prepared?.core ?? 'bundled';
+    // Checked at every start: the deck may have been prepared by an OSP version with another range.
+    const notices = [...meta.notices];
+    if (core === 'own') {
+      const version = meta.prepared?.coreVersion ?? 'unknown';
+      const support = coreSupport(version, rt.coreVersion);
+      if (support === 'unsupported') throw new PrepareError(unsupportedMessage(version, rt.coreVersion));
+      if (support === 'newer') {
+        notices.unshift(newerMessage(version, rt.coreVersion));
+        this.log(`${newerMessage(version, rt.coreVersion)}\n`);
+      }
+    }
     // The open-slide OSP ships is patched at build time; a deck's own one here.
     if (core === 'own') {
       let full = false;
@@ -463,7 +475,7 @@ export class DeckSession {
       }
     }
     if (!live()) return;
-    this.set({ mode: 'ready', notices: meta.notices, presentations, step: '' });
+    this.set({ mode: 'ready', notices, presentations, step: '' });
     this.content?.webContents.focus();
   }
 
