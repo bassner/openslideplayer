@@ -343,6 +343,7 @@ export class DeckSession {
       if (!live()) return null;
       // A zip with several decks keeps asking which one, so only single-deck zips get the shortcut.
       if (zipKey && roots.length === 1) await cache.setAlias(zipKey, id);
+      if (!live()) return null;
       if (!cache.isReady(id)) {
         await cache.adopt(root, id);
         const name = workspaceName(cache.workspaceDir(id), baseName);
@@ -526,11 +527,12 @@ export class DeckSession {
     let seen = reason === 'present';
     let lastEscape = 0;
     // A busy or hung page must not hold the hand-off: no answer in 500 ms
-    // counts as "no Player", and the 6 s limit below still applies.
+    // counts as "Player maybe still there", and the 6 s limit below applies.
+    // Only a confirmed exit starts the show.
     const isActive = () =>
       Promise.race([
         contents.executeJavaScript('document.querySelector("[data-osd-chrome]") !== null', true).catch(() => false),
-        new Promise<boolean>((r) => setTimeout(() => r(false), 500)),
+        new Promise<boolean>((r) => setTimeout(() => r(true), 500)),
       ]) as Promise<boolean>;
     const tick = async () => {
       if (this.closed || contents.isDestroyed()) {
@@ -638,7 +640,8 @@ export class DeckSession {
     }
     this.set({ show: 'starting', showError: null });
     await this.settle();
-    if (this.closed || this.state.mode !== 'ready' || !this.deckId || this.ctx.activeShow()) {
+    // A hand-off that began meanwhile (P pressed while waiting) starts the show itself.
+    if (this.closed || this.state.mode !== 'ready' || !this.deckId || this.ctx.activeShow() || (this.handoff && !fromHandOff)) {
       this.set({ show: 'idle' });
       return;
     }

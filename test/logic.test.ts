@@ -184,6 +184,9 @@ describe('keys', () => {
   it('sends deck keys like V from the presenter window to the audience', () => {
     expect(showAction('presenter', k('v'))).toBe('forward');
     expect(showAction('presenter', k('v', { isAutoRepeat: true }))).toBe('swallow');
+    // Holding the key in the deck window is one press too.
+    expect(showAction('deck', k('v'))).toBe('forward');
+    expect(showAction('deck', k('v', { isAutoRepeat: true }))).toBe('swallow');
     // The presenter page handles these itself.
     for (const key of ['b', 'w', 'ArrowRight', ' ', '3']) expect(showAction('presenter', k(key))).toBe('pass');
     // In the audience window the deck gets the key directly.
