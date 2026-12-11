@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { type KeyInput, showAction, startAction } from '../src/main/keys';
 import { isLanIPv4, lanHosts } from '../src/main/lan';
 import { parseState } from '../src/main/bridge-hub';
-import { computeLayout, type DisplayInfo, displayMenuLabel, findDisplay } from '../src/main/layout';
+import { choiceFor, computeLayout, type DisplayInfo, displayMenuLabel, displayRef, findDisplay } from '../src/main/layout';
 import { resumeRoute } from '../src/main/route';
 import {
   detectPackageManager,
@@ -236,6 +236,37 @@ describe('computeLayout with picked displays', () => {
     expect(displayMenuLabel(left, list)).toBe('DELL P2422H · 1920×1080 · 1st from left');
     expect(displayMenuLabel(right, list)).toBe('DELL P2422H · 1920×1080 · 2nd from left');
     expect(displayMenuLabel(laptop, list)).toBe('Built-in Retina Display · 1512×982');
+  });
+  it('counts stacked monitors of the same model from the top', () => {
+    const upper = { ...named(5, 'DELL P2422H', false, 2000), bounds: { x: 2000, y: -1080, width: 1920, height: 1080 } };
+    const lower = named(6, 'DELL P2422H', false, 2000);
+    expect(displayMenuLabel(upper, [laptop, lower, upper])).toBe('DELL P2422H · 1920×1080 · 1st from top');
+  });
+  it('does not find a display by a name that two displays shared when it was picked', () => {
+    const left = named(5, 'DELL P2422H', false, 2000);
+    const right = named(6, 'DELL P2422H', false, 4000);
+    const picked = displayRef(left, [laptop, left, right]);
+    expect(picked.unique).toBe(false);
+    // The left one is unplugged: the right one must not inherit its role.
+    expect(findDisplay(picked, [laptop, right])).toBeUndefined();
+    expect(findDisplay({ ...displayRef(projector, all), id: 99 }, all)?.id).toBe(3);
+  });
+  it('keeps an unplugged projector saved when the rule still gives the picked layout', () => {
+    // Projector away; slides fell back to the monitor. The user moves the
+    // presenter view onto the monitor: the slides go to the laptop.
+    const saved = { slides: displayRef(projector, all), presenter: displayRef(laptop, all) };
+    const left = [laptop, monitor];
+    const kept = choiceFor(laptop, monitor, 'presenter', saved, left, base);
+    expect(kept.slides.label).toBe('EPSON PJ');
+    expect(computeLayout(left, { ...base, choice: kept })).toMatchObject({ audience: { id: 1 }, presenter: { id: 2 } });
+  });
+  it('saves the current pair when keeping the unplugged projector would put slides elsewhere', () => {
+    const spare = named(4, 'Samsung 5K', false, 9000, 5120, 2880);
+    const saved = { slides: displayRef(projector, all), presenter: displayRef(laptop, all) };
+    const left = [laptop, monitor, spare];
+    const choice = choiceFor(laptop, monitor, 'presenter', saved, left, base);
+    expect(choice.slides.id).toBe(1);
+    expect(computeLayout(left, { ...base, choice })).toMatchObject({ audience: { id: 1 }, presenter: { id: 2 } });
   });
 });
 

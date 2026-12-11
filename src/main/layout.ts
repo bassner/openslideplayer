@@ -5,8 +5,9 @@ export type ShowLayout =
   | { kind: 'dual'; audience: DisplayInfo; presenter: DisplayInfo }
   | { kind: 'single'; display: DisplayInfo };
 
-// A display the user picked, remembered by id and name.
-export type DisplayRef = { id: number; label: string };
+// A display the user picked, remembered by id and name. `unique` is false when
+// another connected display had the same name then: the name alone cannot find it.
+export type DisplayRef = { id: number; label: string; unique?: boolean };
 export type DisplayChoice = { slides: DisplayRef; presenter: DisplayRef };
 
 export function displayName(d: DisplayInfo): string {
@@ -21,8 +22,12 @@ export function displayMenuLabel(d: DisplayInfo, all: DisplayInfo[]): string {
   const text = `${displayName(d)} · ${d.bounds.width}×${d.bounds.height}`;
   const twins = all.filter((x) => `${displayName(x)} · ${x.bounds.width}×${x.bounds.height}` === text);
   if (twins.length < 2) return text;
-  const n = twins.sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y).indexOf(d);
-  return `${text} · ${ORDINALS[n] ?? `${n + 1}th`} from left`;
+  // Side by side: counted from the left. Stacked: counted from the top.
+  const stacked = twins.every((x) => x.bounds.x === twins[0]?.bounds.x);
+  const n = twins
+    .sort((a, b) => (stacked ? a.bounds.y - b.bounds.y : a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y))
+    .indexOf(d);
+  return `${text} · ${ORDINALS[n] ?? `${n + 1}th`} from ${stacked ? 'top' : 'left'}`;
 }
 
 // The same display again: same id and name, or else the only display with
@@ -31,8 +36,36 @@ export function displayMenuLabel(d: DisplayInfo, all: DisplayInfo[]): string {
 export function findDisplay(ref: DisplayRef, displays: DisplayInfo[]): DisplayInfo | undefined {
   const byId = displays.find((d) => d.id === ref.id);
   if (byId && (!ref.label || !byId.label || byId.label === ref.label)) return byId;
-  const named = ref.label ? displays.filter((d) => d.label === ref.label) : [];
+  const named = ref.label && ref.unique !== false ? displays.filter((d) => d.label === ref.label) : [];
   return named.length === 1 ? named[0] : undefined;
+}
+
+export function displayRef(d: DisplayInfo, displays: DisplayInfo[]): DisplayRef {
+  const label = d.label ?? '';
+  return { id: d.id, label, unique: displays.filter((x) => (x.label ?? '') === label).length === 1 };
+}
+
+export type LayoutBasis = { deckDisplayId: number | null; primaryId: number | null };
+
+// What to save when the user puts the slides and the presenter view on these
+// two displays. A saved display that is not connected keeps the other role
+// (the one not picked) when the rule then puts that role where it is now, so
+// it is used again once it is back. Otherwise the current pair is saved.
+export function choiceFor(
+  slides: DisplayInfo,
+  presenter: DisplayInfo,
+  picked: 'slides' | 'presenter',
+  saved: DisplayChoice | null,
+  displays: DisplayInfo[],
+  basis: LayoutBasis,
+): DisplayChoice {
+  const now = { slides: displayRef(slides, displays), presenter: displayRef(presenter, displays) };
+  const other = picked === 'slides' ? 'presenter' : 'slides';
+  if (!saved || findDisplay(saved[other], displays)) return now;
+  const kept = { ...now, [other]: saved[other] };
+  const result = computeLayout(displays, { ...basis, swapped: false, choice: kept });
+  const same = result?.kind === 'dual' && result.audience.id === slides.id && result.presenter.id === presenter.id;
+  return same ? kept : now;
 }
 
 // Keynote's rule: slides on the external display, presenter view on the

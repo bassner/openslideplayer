@@ -66,8 +66,9 @@ const ctx: AppContext = {
   },
   activeShow: () => activeShow,
   displaysPicked() {
-    for (const s of sessions) s.updateDisplays();
+    // The show first: it drops the X swap, which the toolbar hints then read.
     activeShow?.displaysPicked();
+    for (const s of sessions) s.updateDisplays();
   },
   setActiveShow(show) {
     activeShow = show;

@@ -9,7 +9,7 @@ import { resumeRoute } from './route';
 import { sourceSignature, watchSource } from './watch';
 import { coreSupport, newerMessage, unsupportedMessage } from './support';
 import { displayChoice, setDisplayChoice } from './display-choice';
-import { computeLayout, type DisplayChoice, type DisplayInfo, displayMenuLabel, displayName, findDisplay } from './layout';
+import { choiceFor, computeLayout, type DisplayChoice, type DisplayInfo, displayMenuLabel, displayName } from './layout';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
 import { copyFolder, extractZip, IntakeError, inputKind } from './intake';
 import { askForLocalNetwork, deckLanHosts } from './lan';
@@ -251,15 +251,12 @@ export class DeckSession {
   private layoutNow() {
     const list = showDisplays();
     const bounds = this.window.isDestroyed() ? null : this.window.getBounds();
-    return {
-      list,
-      layout: computeLayout(list, {
-        deckDisplayId: bounds ? screen.getDisplayMatching(bounds).id : null,
-        primaryId: screen.getPrimaryDisplay().id,
-        swapped: this.ctx.activeShow()?.isSwapped ?? false,
-        choice: displayChoice(),
-      }),
+    const basis = this.ctx.activeShow()?.layoutBasis() ?? {
+      deckDisplayId: bounds ? screen.getDisplayMatching(bounds).id : null,
+      primaryId: screen.getPrimaryDisplay().id,
+      swapped: false,
     };
+    return { list, basis, layout: computeLayout(list, { ...basis, choice: displayChoice() }) };
   }
 
   private displayState(): Pick<ShellState, 'displays' | 'displayHint'> {
@@ -275,15 +272,13 @@ export class DeckSession {
 
   // Lets the user pick the display for the slides and for the presenter view.
   displayMenu(anchor?: { x: number; y: number }) {
-    const { list, layout } = this.layoutNow();
+    const { list, basis, layout } = this.layoutNow();
     if (layout?.kind !== 'dual') return;
     const { audience, presenter } = layout;
-    const ref = (d: DisplayInfo) => ({ id: d.id, label: d.label ?? '' });
-    // A saved display that is not connected right now stays saved when the
-    // user changes the other role, so it is used again once it is back.
     const saved = displayChoice();
-    const keep = (role: 'slides' | 'presenter', now: DisplayInfo) =>
-      saved && !findDisplay(saved[role], list) ? saved[role] : ref(now);
+    // Picking the display the other role is on swaps the two.
+    const place = (slides: DisplayInfo, pres: DisplayInfo, picked: 'slides' | 'presenter') =>
+      pick(choiceFor(slides, pres, picked, saved, list, basis));
     const pick = (choice: DisplayChoice | null) => {
       setDisplayChoice(choice);
       this.ctx.displaysPicked();
@@ -295,7 +290,7 @@ export class DeckSession {
         label: label(d),
         type: 'checkbox' as const,
         checked: d.id === audience.id,
-        click: () => pick({ slides: ref(d), presenter: keep('presenter', d.id === presenter.id ? audience : presenter) }),
+        click: () => place(d, d.id === presenter.id ? audience : presenter, 'slides'),
       })),
       { type: 'separator' },
       { label: 'Presenter view on', enabled: false },
@@ -303,7 +298,7 @@ export class DeckSession {
         label: label(d),
         type: 'checkbox' as const,
         checked: d.id === presenter.id,
-        click: () => pick({ presenter: ref(d), slides: keep('slides', d.id === audience.id ? presenter : audience) }),
+        click: () => place(d.id === audience.id ? presenter : audience, d, 'presenter'),
       })),
       { type: 'separator' },
       { label: 'Choose Automatically', type: 'checkbox', checked: displayChoice() === null, click: () => pick(null) },

@@ -281,11 +281,6 @@ export class Show {
     this.applyLayout(true);
   }
 
-  // True while X has swapped slides and presenter view.
-  get isSwapped(): boolean {
-    return this.swapped;
-  }
-
   // The user picked other displays: they apply as picked, not swapped.
   displaysPicked() {
     this.swapped = false;
@@ -315,14 +310,19 @@ export class Show {
     win.setBounds(rect);
   }
 
-  private applyLayout(visible: boolean) {
+  // What the show's placement depends on, so a display menu opened from any
+  // deck window sees the same roles as the running show.
+  layoutBasis() {
     const deckBounds = this.host.deckWindow.isDestroyed() ? null : this.host.deckWindow.getBounds();
-    const layout = computeLayout(displays(), {
+    return {
       deckDisplayId: deckBounds ? screen.getDisplayMatching(deckBounds).id : null,
       primaryId: screen.getPrimaryDisplay().id,
       swapped: this.swapped,
-      choice: displayChoice(),
-    });
+    };
+  }
+
+  private applyLayout(visible: boolean) {
+    const layout = computeLayout(displays(), { ...this.layoutBasis(), choice: displayChoice() });
     if (!layout) return;
     if (layout.kind === 'dual') {
       this.place(this.audience, layout.audience.bounds, true);

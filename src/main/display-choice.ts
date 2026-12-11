@@ -10,7 +10,9 @@ let current: DisplayChoice | null | undefined;
 const file = () => path.join(app.getPath('userData'), 'displays.json');
 
 const isRef = (v: unknown): v is DisplayRef =>
-  typeof (v as DisplayRef)?.id === 'number' && typeof (v as DisplayRef)?.label === 'string';
+  typeof (v as DisplayRef)?.id === 'number' &&
+  typeof (v as DisplayRef)?.label === 'string' &&
+  ['boolean', 'undefined'].includes(typeof (v as DisplayRef).unique);
 
 export function displayChoice(): DisplayChoice | null {
   if (current === undefined) {
