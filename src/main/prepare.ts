@@ -7,7 +7,7 @@ import type { PreparedInfo } from './cache';
 import { declaredDeps, readPackageJson } from './detect';
 import { isJunkName, ROOT_CACHE_DIRS } from './junk';
 import { run } from './run';
-import { rangeCanBeSupported, unsupportedMessage } from './support';
+import { madeForV1Message, rangeCanBeSupported, runsOnBundled, unsupportedMessage } from './support';
 
 export type Runtime = {
   nodeBin: string;
@@ -130,20 +130,24 @@ export type InstallPlan = {
   // True when the deck's @open-slide/core range excludes the version OSP ships.
   needsOwnCore: boolean;
   wantedCore: string | null;
+  // The deck asks only for open-slide 1: it runs with the core OSP ships.
+  madeForV1: boolean;
 };
 
 export function planInstall(root: string, bundledCore: string): InstallPlan {
   const deps = declaredDeps(readPackageJson(root));
   const wantedCore = deps['@open-slide/core'] ?? null;
+  const madeForV1 = wantedCore !== null && runsOnBundled(wantedCore, bundledCore);
   // `workspace:*`, git URLs and tags are not semver ranges: serve those with the bundled core.
   const needsOwnCore =
     wantedCore !== null &&
+    !madeForV1 &&
     semver.validRange(wantedCore) !== null &&
     !semver.satisfies(bundledCore, wantedCore, { includePrerelease: true });
   const missing = scanImports(root).filter(
     (name) => !PROVIDED.has(name) && !BUILTINS.has(name) && !name.startsWith('@types/'),
   );
-  return { needed: needsOwnCore || missing.length > 0, missing, needsOwnCore, wantedCore };
+  return { needed: needsOwnCore || missing.length > 0, missing, needsOwnCore, wantedCore, madeForV1 };
 }
 
 // Fixes deck files that would stop open-slide or the install for reasons the
@@ -273,7 +277,13 @@ export async function prepareWorkspace(
   for (const note of await sanitizeWorkspace(root)) log(`${note}\n`);
 
   const plan = planInstall(root, rt.coreVersion);
+  if (plan.madeForV1 && plan.wantedCore) {
+    notices.push(madeForV1Message(plan.wantedCore, rt.coreVersion));
+    log(`${madeForV1Message(plan.wantedCore, rt.coreVersion)}\n`);
+  }
   if (!plan.needed) {
+    // Left from an earlier install, for example of the deck's own open-slide.
+    await fs.rm(path.join(root, 'node_modules'), { recursive: true, force: true });
     log(`No install needed: the deck only uses what OpenSlidePlayer ships (open-slide ${rt.coreVersion}).\n`);
     return {
       prepared: { core: 'bundled', coreVersion: rt.coreVersion, installedWith: null, at: Date.now() },

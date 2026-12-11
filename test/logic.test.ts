@@ -75,9 +75,16 @@ describe('planInstall', () => {
   });
   it('uses the deck’s own core when its range excludes the bundled one', () => {
     expect(planInstall(workspace({ dependencies: { '@open-slide/core': '2.5.0' } }), core).needsOwnCore).toBe(true);
-    expect(planInstall(workspace({ dependencies: { '@open-slide/core': '^1.4.0' } }), core).needsOwnCore).toBe(true);
     expect(planInstall(workspace({ dependencies: { '@open-slide/core': '^2.1.0' } }), core).needsOwnCore).toBe(false);
     expect(planInstall(workspace({ dependencies: { '@open-slide/core': 'workspace:*' } }), core).needsOwnCore).toBe(false);
+  });
+  it('runs a deck made for open-slide 1 with the bundled core, without an install', () => {
+    const dir = workspace(
+      { dependencies: { '@open-slide/core': '^1.17.1', react: '^18.3.1' }, devDependencies: { vite: '^5.4.10' } },
+      { 'slides/a/index.tsx': "import type { Page } from '@open-slide/core';\nexport default [];" },
+    );
+    expect(planInstall(dir, core)).toMatchObject({ needed: false, needsOwnCore: false, madeForV1: true });
+    expect(planInstall(workspace({ dependencies: { '@open-slide/core': '^2.5.0' } }), core).madeForV1).toBe(false);
   });
 });
 

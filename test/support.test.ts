@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { coreSupport, rangeCanBeSupported, SUPPORTED_MIN } from '../src/main/support';
+import { coreSupport, rangeCanBeSupported, runsOnBundled, SUPPORTED_MIN } from '../src/main/support';
 
 const bundled = (JSON.parse(readFileSync('package.json', 'utf8')) as { dependencies: Record<string, string> }).dependencies[
   '@open-slide/core'
@@ -30,5 +30,21 @@ describe('supported open-slide versions', () => {
     expect(rangeCanBeSupported('1.19.1', '2.6.0')).toBe(false);
     expect(rangeCanBeSupported('^1.0.0', '2.6.0')).toBe(false);
     expect(rangeCanBeSupported('^3.0.0', '2.6.0')).toBe(false);
+  });
+
+  it('runs decks made only for open-slide 1 with the shipped open-slide 2', () => {
+    expect(runsOnBundled('^1.17.1', '2.6.0')).toBe(true);
+    expect(runsOnBundled('1.19.1', '2.6.0')).toBe(true);
+    expect(runsOnBundled('~1.0.0', '2.6.0')).toBe(true);
+    // Can be served in range: no reason to replace it.
+    expect(runsOnBundled('>=1.0.0', '2.6.0')).toBe(false);
+    expect(runsOnBundled('^1.0.0 || ^2.0.0', '2.6.0')).toBe(false);
+    // Older than 1 or another major: still not opened.
+    expect(runsOnBundled('^0.0.16', '2.6.0')).toBe(false);
+    expect(runsOnBundled('^3.0.0', '2.6.0')).toBe(false);
+    expect(runsOnBundled('workspace:*', '2.6.0')).toBe(false);
+    // Tied to the v1 to v2 guide: not for a later shipped major.
+    expect(runsOnBundled('^2.0.0', '3.0.0')).toBe(false);
+    expect(runsOnBundled('^1.0.0', '3.0.0')).toBe(false);
   });
 });

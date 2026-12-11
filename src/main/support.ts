@@ -21,6 +21,25 @@ export function rangeCanBeSupported(range: string, bundled: string): boolean {
   return semver.intersects(range, `>=${SUPPORTED_MIN} <${major + 1}.0.0-0`, { includePrerelease: true });
 }
 
+// open-slide's guide (open-slide.dev/docs/migrate-to-v2) says slides made for
+// open-slide 1 need no changes in 2. So a deck that asks only for open-slide 1
+// runs with the open-slide 2 OSP ships. Tied to that guide: revisit when the
+// shipped version moves to another major.
+const MADE_FOR_V1 = '>=1.0.0-0 <2.0.0-0';
+
+export function runsOnBundled(range: string, bundled: string): boolean {
+  return (
+    semver.major(bundled) === 2 &&
+    semver.validRange(range) !== null &&
+    !rangeCanBeSupported(range, bundled) &&
+    semver.intersects(range, MADE_FOR_V1, { includePrerelease: true })
+  );
+}
+
+export function madeForV1Message(wanted: string, bundled: string): string {
+  return `This deck was made for open-slide 1 (it asks for ${wanted}). OpenSlidePlayer shows it with open-slide ${bundled}. Slides made for open-slide 1 usually work unchanged. If a slide shows an error, the deck must be updated to open-slide 2.`;
+}
+
 export function unsupportedMessage(wanted: string, bundled: string): string {
   return `This deck needs open-slide ${wanted}. This version of OpenSlidePlayer supports open-slide ${SUPPORTED_MIN} to ${bundled}. To present it here, the deck must be updated to one of these versions.`;
 }

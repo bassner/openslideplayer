@@ -390,6 +390,8 @@ export class DeckSession {
     const stale =
       !prepared ||
       (prepared.core === 'bundled' && prepared.coreVersion !== rt.coreVersion) ||
+      // Prepared by an OSP version with another range: decide again (open-slide 1 decks now run on the shipped core).
+      (prepared.core === 'own' && coreSupport(prepared.coreVersion, rt.coreVersion) === 'unsupported') ||
       (prepared.core === 'own' &&
         !(await fs.stat(coreBinFor(workspace, 'own', rt.coreBin)).then(
           () => true,
