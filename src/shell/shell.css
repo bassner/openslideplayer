@@ -322,6 +322,13 @@ kbd {
   color: rgba(255, 255, 255, 0.75);
 }
 
+.open-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
 .dropstrip {
   -webkit-app-region: no-drag;
   display: grid;
@@ -428,6 +435,13 @@ body.dragging .welcome::after {
   font-size: 12px;
   font-weight: 600;
   color: var(--text-2);
+}
+
+.section-note {
+  margin: -4px 0 0;
+  padding: 0 28px 10px;
+  font-size: 12px;
+  color: var(--text-3);
 }
 
 .recent {

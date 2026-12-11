@@ -442,7 +442,7 @@ export class DeckSession {
         )));
     if (stale) {
       this.step('Preparing the deck…');
-      const { prepared: info, notices } = await prepareWorkspace(rt, workspace, this.log, this.abort?.signal);
+      const { prepared: info, notices } = await prepareWorkspace(rt, workspace, this.log, this.abort?.signal, prepared);
       if (!live()) return;
       meta = (await cache.updateMeta(id, { prepared: info, notices })) as DeckMeta;
     }

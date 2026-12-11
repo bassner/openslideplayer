@@ -270,11 +270,18 @@ async function runInstall(
   return { ok: res.code === 0, offline: res.code !== 0 && OFFLINE_RE.test(res.output) };
 }
 
+// True when every package is in the deck copy's node_modules. Intake never
+// copies node_modules, so these are packages OSP installed itself.
+export function packagesInstalled(root: string, names: string[]): boolean {
+  return names.every((name) => existsSync(path.join(root, 'node_modules', name, 'package.json')));
+}
+
 export async function prepareWorkspace(
   rt: Runtime,
   root: string,
   log: (text: string) => void,
   signal?: AbortSignal,
+  previous?: PreparedInfo,
 ): Promise<{ prepared: PreparedInfo; notices: string[] }> {
   const notices: string[] = [];
   for (const note of await sanitizeWorkspace(root)) log(`${note}\n`);
@@ -297,6 +304,17 @@ export async function prepareWorkspace(
     throw new PrepareError(unsupportedMessage(plan.wantedCore, rt.coreVersion));
   }
   if (plan.missing.length) log(`The deck imports: ${plan.missing.join(', ')}\n`);
+  // After an OSP update with a new open-slide, a deck is prepared again. The
+  // packages installed before still serve it, also when an earlier OSP ran the
+  // deck's own open-slide 1: the running core maps @open-slide/core to itself
+  // and dedupes React. So a deck that opened without internet keeps doing so.
+  if (!plan.needsOwnCore && previous?.installedWith && packagesInstalled(root, plan.missing)) {
+    log(`Already installed (${previous.installedWith}); nothing to download.\n`);
+    return {
+      prepared: { core: 'bundled', coreVersion: rt.coreVersion, installedWith: previous.installedWith, at: Date.now() },
+      notices,
+    };
+  }
   if (plan.needsOwnCore) log(`The deck asks for @open-slide/core ${plan.wantedCore}; OpenSlidePlayer ships ${rt.coreVersion}, so the deck's own version is installed.\n`);
 
   if (!(await registryReachable())) {

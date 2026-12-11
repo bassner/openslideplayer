@@ -243,7 +243,7 @@ function renderWelcome(recent: Recent[]) {
           ),
         ),
       )
-    : h('div', { class: 'empty' }, 'Decks you open show up here. They open again instantly, also without internet.');
+    : h('div', { class: 'empty' }, 'Decks you open show up here.');
 
   app.replaceChildren(
     h(
@@ -272,12 +272,14 @@ function renderWelcome(recent: Recent[]) {
             // Only while a file is dragged over the window.
             h('span', { class: 'hot' }, h('span', { html: ICONS.flame }), 'Drop it like it’s hot'),
           ),
+          h('p', { class: 'open-note' }, 'The first time, some decks need the internet to download packages.'),
         ),
       ),
       h(
         'section',
         { class: 'welcome-right drag' },
         h('h2', { class: 'section-title' }, 'Recent decks'),
+        recent.length ? h('p', { class: 'section-note' }, 'Prepared by OpenSlidePlayer. These open without internet.') : null,
         list,
       ),
     ),

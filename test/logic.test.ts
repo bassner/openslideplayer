@@ -7,7 +7,14 @@ import { isLanIPv4, lanHosts } from '../src/main/lan';
 import { parseState } from '../src/main/bridge-hub';
 import { computeLayout, type DisplayInfo } from '../src/main/layout';
 import { resumeRoute } from '../src/main/route';
-import { detectPackageManager, importedPackages, planInstall, sanitizeWorkspace } from '../src/main/prepare';
+import {
+  detectPackageManager,
+  importedPackages,
+  packagesInstalled,
+  planInstall,
+  prepareWorkspace,
+  sanitizeWorkspace,
+} from '../src/main/prepare';
 
 const made: string[] = [];
 const tmp = () => {
@@ -44,6 +51,34 @@ describe('importedPackages', () => {
     expect(importedPackages(src).sort()).toEqual(
       ['@fontsource/inter', '@open-slide/core', 'canvas-confetti', 'react', 'three'].sort(),
     );
+  });
+});
+
+describe('prepareWorkspace after an OSP update', () => {
+  const rt = { nodeBin: '', shimsDir: '', coreBin: '', coreVersion: '2.7.0', dataDir: '' };
+  const before = { core: 'bundled' as const, coreVersion: '2.6.0', installedWith: 'npm', at: 1 };
+  const deck = (withPackage: boolean) => {
+    const files: Record<string, string> = { 'slides/a/index.tsx': "import c from 'canvas-confetti';\nexport default [];" };
+    if (withPackage) files['node_modules/canvas-confetti/package.json'] = '{"name":"canvas-confetti","version":"1.9.3"}';
+    return workspace({ dependencies: { '@open-slide/core': '^2.6.0', 'canvas-confetti': '^1' } }, files);
+  };
+
+  it('keeps the packages installed before, so the deck still opens without internet', async () => {
+    const dir = deck(true);
+    const { prepared } = await prepareWorkspace(rt, dir, () => {}, undefined, before);
+    expect(prepared).toMatchObject({ core: 'bundled', coreVersion: '2.7.0', installedWith: 'npm' });
+    expect(packagesInstalled(dir, ['canvas-confetti'])).toBe(true);
+  });
+  it('also keeps them for a v1 deck an earlier OSP ran with its own open-slide 1', async () => {
+    const dir = deck(true);
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { '@open-slide/core': '1.19.1', 'canvas-confetti': '^1' } }));
+    const own = { core: 'own' as const, coreVersion: '1.19.1', installedWith: 'npm', at: 1 };
+    const { prepared } = await prepareWorkspace(rt, dir, () => {}, undefined, own);
+    expect(prepared).toMatchObject({ core: 'bundled', coreVersion: '2.7.0', installedWith: 'npm' });
+  });
+  it('installs again when a package is missing', () => {
+    expect(packagesInstalled(deck(false), ['canvas-confetti'])).toBe(false);
+    expect(packagesInstalled(deck(true), ['canvas-confetti', 'three'])).toBe(false);
   });
 });
 

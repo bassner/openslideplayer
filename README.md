@@ -27,7 +27,7 @@ Drop a zip or a folder on the app and press Play.
 
 - No Node, no terminal, no `npm install`. OpenSlidePlayer (OSP) brings its own open-slide and Node.js. You get the normal open-slide view in a window.
 - Press **Play**: the slides go fullscreen on the projector, and your laptop shows the notes, the next slide and a timer. If the projector is unplugged during the talk, the show moves to the remaining display and stays on the same slide.
-- Most decks need no install. A deck you opened once opens again at once, also without internet.
+- Most decks need no install. A deck you opened once opens again at once, also without internet. Slides that load things from the web, like fonts, videos or embeds, still need it during the talk.
 - OSP works on a copy and never changes your zip or folder. open-slide's editor and agent panel are switched off, so nobody changes the deck by accident during a talk.
 - When you change the original while the deck is open, a bar offers **Update**, and OSP shows the new version on the same page.
 - OSP tells you when a new version of the app is out and downloads it only after you agree.
