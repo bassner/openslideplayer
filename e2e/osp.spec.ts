@@ -118,28 +118,21 @@ test.describe.serial('decks', () => {
     const WELCOME = 'globalThis.__osp.welcome().webContents';
     await sleep(1000);
     await shot(osp, WELCOME, 'welcome-empty');
-    const hint = () => evalIn<string>(osp, WELCOME, "document.querySelector('.dropzone').innerText");
-    const flameShown = () => evalIn<boolean>(osp, WELCOME, "!!document.querySelector('.dropzone svg.flame')?.getClientRects().length");
-    expect(await hint()).toContain('Drop a deck here');
+    const hint = () => evalIn<string>(osp, WELCOME, "document.querySelector('.dropstrip').innerText");
+    const flameShown = () => evalIn<boolean>(osp, WELCOME, "!!document.querySelector('.dropstrip svg.flame')?.getClientRects().length");
+    expect(await hint()).toContain('Or drop a .zip file or folder here');
     expect(await flameShown()).toBe(false);
+    // When the internet is needed: on first open, not for decks in the list.
+    const text = await pageText(osp, WELCOME);
+    expect(text).toContain('The first time, some decks need the internet to download packages.');
+    expect(text).toContain('Decks you open show up here.');
     // A file dragged over the window.
     await evalIn(osp, WELCOME, "document.body.classList.add('dragging')");
     expect(await hint()).toContain('Drop it like it’s hot');
     expect(await flameShown()).toBe(true);
     await shot(osp, WELCOME, 'welcome-drag-hot');
     await evalIn(osp, WELCOME, "document.body.classList.remove('dragging')");
-    expect(await hint()).toContain('Drop a deck here');
-    // The pointer over the drop zone.
-    const at = await evalIn<{ x: number; y: number }>(
-      osp,
-      WELCOME,
-      "(() => { const r = document.querySelector('.dropzone').getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + 20) }; })()",
-    );
-    await osp.ev((_e, p: { x: number; y: number }) => (globalThis as any).__osp.welcome().webContents.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y }), at);
-    await waitFor(hint, (t) => t.includes('Drop it like it’s hot'), 3000);
-    await shot(osp, WELCOME, 'welcome-hover-hot');
-    await osp.ev(() => (globalThis as any).__osp.welcome().webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 }));
-    await waitFor(hint, (t) => t.includes('Drop a deck here'), 3000);
+    expect(await hint()).toContain('Or drop a .zip file or folder here');
     expect(await flameShown()).toBe(false);
   });
 
@@ -538,6 +531,7 @@ test.describe.serial('decks', () => {
     const text = await pageText(osp, 'globalThis.__osp.welcome().webContents');
     expect(text).toContain('fresh');
     expect(text.toLowerCase()).toContain('recent');
+    expect(text).toContain('Prepared by OpenSlidePlayer. These open without internet.');
   });
 });
 
@@ -574,7 +568,13 @@ test.describe.serial('offline, displays and processes', () => {
       await key(osp, 'audience', 'Right');
       await waitFor(() => showInfo(osp), (i) => i.index === 1);
       betterDisplay(AUDIENCE_DISPLAY, false);
-      const info = await waitFor(() => showInfo(osp), (i) => i.audience?.display === PRESENTER_DISPLAY, 10_000);
+      // macOS moves the slides off the removed display first; OSP's own layout
+      // follows a moment later and hides the presenter view.
+      const info = await waitFor(
+        () => showInfo(osp),
+        (i) => i.audience?.display === PRESENTER_DISPLAY && i.presenter?.visible === false,
+        10_000,
+      );
       expect(info.running).toBe(true);
       expect(info.index).toBe(1);
       expect(info.audience?.visible).toBe(true);
