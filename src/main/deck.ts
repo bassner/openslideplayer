@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BaseWindow, clipboard, dialog, Menu, WebContentsView } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState } from './bridge-hub';
 import { type DeckCache, type DeckMeta, hashFile, hashWorkspace, removeRootCaches } from './cache';
 import { patchCore } from './core-patch';
+import { watchSource } from './watch';
 import { coreSupport, newerMessage, unsupportedMessage } from './support';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
 import { copyFolder, extractZip, IntakeError, inputKind } from './intake';
@@ -17,6 +19,7 @@ import { presentationTitle, trustDetail } from './trust';
 import { focus, homeWorkArea, reveal, showDisplays } from './test-env';
 
 const TOOLBAR_HEIGHT = 52;
+const CHANGED_BAR_HEIGHT = 40;
 const LOG_LIMIT = 1024 * 1024;
 
 export type ShellMode = 'preparing' | 'error' | 'ready';
@@ -29,6 +32,8 @@ export type ShellState = {
   step: string;
   error: string | null;
   notices: string[];
+  // The folder or zip the deck came from changed since it was opened.
+  sourceChanged: 'folder' | 'zip' | null;
   presentations: Presentation[];
   currentSlideId: string | null;
   show: 'idle' | 'starting' | 'running';
@@ -65,6 +70,8 @@ export class DeckSession {
   private deckId: string | null = null;
   private workspace: string | null = null;
   private origin = '';
+  // The folder or zip the deck was opened from.
+  private source: string | null = null;
   private logText = '';
   // When Vite last rebuilt its dependencies, and when the deck page last
   // finished loading. See settle().
@@ -91,12 +98,18 @@ export class DeckSession {
     step: 'Preparing deck…',
     error: null,
     notices: [],
+    sourceChanged: null,
     presentations: [],
     currentSlideId: null,
     show: 'idle',
     showError: null,
     displays: displayCount(),
   };
+  private stopWatching: (() => void) | null = null;
+  // A change seen during a show: offered when the show ends.
+  private changedDuringShow: 'folder' | 'zip' | null = null;
+  // Kept across Update, so the new copy opens on the same page.
+  private carryPath: string | null = null;
 
   constructor(private readonly ctx: AppContext) {
     const work = homeWorkArea();
@@ -176,8 +189,9 @@ export class DeckSession {
     if (this.window.isDestroyed()) return;
     const { width, height } = this.window.getContentBounds();
     if (this.state.mode === 'ready' && this.content) {
-      this.shell.setBounds({ x: 0, y: 0, width, height: TOOLBAR_HEIGHT });
-      this.content.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width, height: height - TOOLBAR_HEIGHT });
+      const top = TOOLBAR_HEIGHT + (this.state.sourceChanged ? CHANGED_BAR_HEIGHT : 0);
+      this.shell.setBounds({ x: 0, y: 0, width, height: top });
+      this.content.setBounds({ x: 0, y: top, width, height: height - top });
     } else {
       this.shell.setBounds({ x: 0, y: 0, width, height });
       this.content?.setBounds({ x: 0, y: height, width, height: 0 });
@@ -187,7 +201,7 @@ export class DeckSession {
   private set(patch: Partial<ShellState>) {
     this.state = { ...this.state, ...patch };
     if (patch.title) this.window.setTitle(patch.title);
-    if ('mode' in patch) this.layout();
+    if ('mode' in patch || 'sourceChanged' in patch) this.layout();
     this.pushState();
   }
 
@@ -241,7 +255,10 @@ export class DeckSession {
     if (!live()) return;
     this.logText = '';
     if (!this.shell.webContents.isDestroyed()) this.shell.webContents.send('osp:log-reset');
-    this.set({ mode: 'preparing', error: null, step: 'Preparing deck…' });
+    this.stopWatching?.();
+    this.stopWatching = null;
+    this.changedDuringShow = null;
+    this.set({ mode: 'preparing', error: null, step: 'Preparing deck…', sourceChanged: null });
     await this.server?.stop();
     this.server = null;
     try {
@@ -252,6 +269,12 @@ export class DeckSession {
         owner.focus();
         this.window.close();
         return;
+      }
+      // An updated deck is a new copy with its own browser storage.
+      if (this.content && this.deckId !== id) {
+        this.window.contentView.removeChildView(this.content);
+        if (!this.content.webContents.isDestroyed()) this.content.webContents.close();
+        this.content = null;
       }
       this.deckId = id;
       await this.startDeck(id, live);
@@ -464,9 +487,11 @@ export class DeckSession {
     const presentations = listPresentations(workspace).map((p) => ({ id: p, title: presentationTitle(workspace, p) }));
     this.ensureContent(id);
     const only = presentations.length === 1 ? presentations[0] : undefined;
-    const lastSlide = meta.lastPath ? /^\/s\/([^/?]+)/.exec(meta.lastPath)?.[1] : undefined;
+    const lastPath = this.carryPath ?? meta.lastPath;
+    this.carryPath = null;
+    const lastSlide = lastPath ? /^\/s\/([^/?]+)/.exec(lastPath)?.[1] : undefined;
     const resumable = lastSlide && presentations.some((p) => encodeURIComponent(p.id) === lastSlide);
-    const start = resumable ? (meta.lastPath as string) : only ? `/s/${encodeURIComponent(only.id)}` : '/';
+    const start = resumable ? (lastPath as string) : only ? `/s/${encodeURIComponent(only.id)}` : '/';
     this.step('Loading the deck…');
     try {
       await this.content?.webContents.loadURL(`${url}${start}`);
@@ -479,6 +504,42 @@ export class DeckSession {
     if (!live()) return;
     this.set({ mode: 'ready', notices, presentations, step: '' });
     this.content?.webContents.focus();
+    this.source = meta.source;
+    this.watchSource(meta.source);
+  }
+
+  // --- the original changed ----------------------------------------------
+
+  private watchSource(source: string) {
+    if (!source || !path.isAbsolute(source)) return;
+    void inputKind(source)
+      .then((kind) => {
+        if (this.closed || this.state.mode !== 'ready' || this.stopWatching) return;
+        this.stopWatching = watchSource(source, kind, () => this.sourceChanged(kind));
+      })
+      .catch(() => {});
+  }
+
+  private sourceChanged(kind: 'folder' | 'zip') {
+    if (this.closed || this.state.mode !== 'ready') return;
+    // The original was moved away or deleted: nothing to update from.
+    if (!this.source || !existsSync(this.source)) return;
+    // Never during a show: offered when it ends.
+    if (this.state.show !== 'idle' || this.ctx.activeShow()) this.changedDuringShow = kind;
+    else this.set({ sourceChanged: kind });
+  }
+
+  // Update: opens the original again in this window, on the same page.
+  updateFromSource() {
+    if (this.state.show !== 'idle' || this.ctx.activeShow()) return;
+    const source = this.lastInput?.kind === 'path' ? this.lastInput.path : this.source;
+    if (!source) return;
+    this.carryPath = this.route.path !== '/' ? this.route.path : null;
+    this.openPath(source);
+  }
+
+  dismissSourceChanged() {
+    this.set({ sourceChanged: null });
   }
 
   private ensureContent(id: string) {
@@ -720,6 +781,8 @@ export class DeckSession {
     if (this.myShow === show) this.myShow = null;
     this.set({ show: 'idle', showError: error ?? null });
     if (error) this.log(`\n✕ Show: ${error}\n`);
+    if (this.changedDuringShow && this.state.mode === 'ready') this.set({ sourceChanged: this.changedDuringShow });
+    this.changedDuringShow = null;
     if (this.closed || !this.content) return;
     this.focus();
     this.content.webContents.focus();
@@ -754,6 +817,8 @@ export class DeckSession {
 
   private async disposeOnce() {
     this.closed = true;
+    this.stopWatching?.();
+    this.stopWatching = null;
     this.openToken++;
     this.abort?.abort();
     if (this.ownsShow()) this.myShow?.end();

@@ -702,6 +702,44 @@ body.dragging .welcome::after {
   background: var(--bg-raised);
 }
 
+/* The original folder or zip changed: under the toolbar, outside a show. */
+.changed-bar {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.changed-bar > .icon svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.changed-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changed-bar .btn {
+  height: 26px;
+  padding: 0 11px;
+}
+
+.changed-close {
+  position: static;
+  margin: 0;
+  opacity: 1;
+}
+
 .crumbs {
   display: flex;
   align-items: center;

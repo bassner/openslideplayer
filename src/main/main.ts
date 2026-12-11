@@ -52,6 +52,8 @@ const ctx: AppContext = {
   claim(id, session) {
     const owner = owners.get(id);
     if (owner && owner !== session && sessions.has(owner)) return owner;
+    // One deck per window: an updated deck replaces the one it had.
+    for (const [other, s] of owners) if (s === session && other !== id) owners.delete(other);
     owners.set(id, session);
     return session;
   },
@@ -186,6 +188,10 @@ ipcMain.handle('osp:shell', async (e, action: string, arg: unknown) => {
       return session?.retry();
     case 'dismiss-notices':
       return session?.dismissNotices();
+    case 'update-from-source':
+      return session?.updateFromSource();
+    case 'dismiss-source-changed':
+      return session?.dismissSourceChanged();
     case 'open-dialog':
       return showOpenDialog(BrowserWindow.fromWebContents(e.sender) ?? undefined);
     case 'open-path':

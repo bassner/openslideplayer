@@ -30,7 +30,7 @@ Any of these works:
 - Drop the `.zip` or folder on the welcome window, on a deck window, or on the Dock icon.
 - **File → Open…** (⌘O).
 - In Finder: right-click the zip or folder → **Open With → OpenSlidePlayer**. OSP is never made the default app for zips.
-- Click a deck in the **Recent** list of the welcome window.
+- Click a deck in the **Recent decks** list of the welcome window.
 
 The first time you open a deck, OSP asks once whether you trust it: a deck is a small program.
 
@@ -38,6 +38,7 @@ What OSP fixes for you:
 
 - Finds the deck anywhere inside the zip or folder (wrapper folders, `__MACOSX`, `.DS_Store` are ignored). If there are several decks, it asks which one.
 - Works on a copy in its own folder. Your original zip or folder is never changed.
+- Watches the original while the deck is open. When it changes, a bar under the toolbar offers **Update**: OSP opens the changed original in the same window, on the same page. During a show the bar waits until the show ends.
 - Drops `node_modules` from other computers, build caches (`.vite`, `dist`, `.next`, …) and leftover settings that would stop open-slide.
 - Installs packages only when the slides import something extra. Most decks need no install and open offline. When an install is needed, OSP uses the package manager of the lockfile (npm, pnpm, yarn). If the lockfile is broken, it tries once without it and tells you.
 - Remembers every deck it prepared. Opening the same deck again is instant and works without internet.
@@ -88,8 +89,8 @@ An open-slide workspace can hold several presentations (`slides/<name>/`).
 
 ## Known limits
 
-- OSP only presents. open-slide's editor, comments, design panel and agent panel are switched off, and OSP blocks every change to the deck. To change a deck, edit the original and open it again.
-- A deck from the recent list opens as it was when you last opened the original. After changing the original, open the original again (drop it on the app or use **File → Open…**).
+- OSP only presents. open-slide's editor, comments, design panel and agent panel are switched off, and OSP blocks every change to the deck. To change a deck, edit the original and choose **Update** in the bar that appears.
+- A deck from the recent list opens as it was when you last opened the original; OSP watches for changes only while it is open. After changing the original while the deck was closed, open the original again (drop it on the app or use **File → Open…**).
 - Decks that import extra packages need the internet the first time they are opened.
 - During a show, keys always go to the slides, also when a slide embeds another page (a live demo, a video player). Typing into a text field inside such an embedded page does not work during a show.
 - Things a slide loads from the internet while it runs (web fonts, images, videos, embeds, APIs) need the internet during the talk, just like in a browser.

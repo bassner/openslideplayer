@@ -9,6 +9,7 @@ type ShellState = {
   step: string;
   error: string | null;
   notices: string[];
+  sourceChanged: 'folder' | 'zip' | null;
   presentations: Presentation[];
   currentSlideId: string | null;
   show: 'idle' | 'starting' | 'running';
@@ -46,6 +47,8 @@ const ICONS = {
     '<svg viewBox="0 0 16 16"><path d="M1.75 3.5c0-.7.55-1.25 1.25-1.25h3.1l1.6 1.6h5.3c.7 0 1.25.55 1.25 1.25v6.9c0 .7-.55 1.25-1.25 1.25H3c-.7 0-1.25-.55-1.25-1.25Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
   flame:
     '<svg class="flame" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="osp-flame" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#e0330f"/><stop offset="0.55" stop-color="#f06a1d"/><stop offset="1" stop-color="#ffb02e"/></linearGradient></defs><path fill="url(#osp-flame)" d="M16 3c1.2 4.2 5.6 6.6 7.4 10.6 1.9 4.3.6 9.6-3.4 12.1-1.2.8-2.6 1.3-4 1.3-4.9 0-8.9-3.8-8.9-8.6 0-3 1.4-5.2 3.2-7.2.3 2.1 1.2 3.6 2.6 4.4C12.6 11.4 13.8 6.6 16 3z"/><path class="core" fill="#ffd66b" d="M16.2 16.5c2 1.9 3.6 3.6 3.6 6.1 0 2.3-1.8 4.1-4 4.1s-3.9-1.7-3.9-3.9c0-1.6.8-2.8 2-3.9.2 1 .7 1.7 1.4 2 .1-1.6.3-3 .9-4.4z"/></svg>',
+  refresh:
+    '<svg viewBox="0 0 16 16"><path d="M13.2 6.4A5.3 5.3 0 0 0 3.4 4.6M2.8 9.6a5.3 5.3 0 0 0 9.8 1.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M13.6 2.6v3.9H9.7M2.4 13.4V9.5h3.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   x: '<svg viewBox="0 0 12 12"><path d="m3 3 6 6M9 3 3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
   chevronDown: '<svg viewBox="0 0 10 10"><path d="m2 3.5 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   chevronRight: '<svg viewBox="0 0 10 10"><path d="m3.5 2 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -451,6 +454,28 @@ function renderToolbar(s: ShellState) {
     );
   }
 
+  // Under the toolbar while the original folder or zip has changed.
+  const changed = s.sourceChanged
+    ? h(
+        'div',
+        { class: 'changed-bar', role: 'status' },
+        icon(ICONS.refresh),
+        h('span', { class: 'changed-text' }, s.sourceChanged === 'zip' ? 'The zip file of this deck changed.' : 'The folder of this deck changed.'),
+        h(
+          'button',
+          { class: 'btn btn-quiet strong', onclick: () => void window.osp.invoke('update-from-source') },
+          'Update',
+        ),
+        h('button', {
+          class: 'forget changed-close',
+          title: 'Dismiss',
+          'aria-label': 'Dismiss',
+          html: ICONS.x,
+          onclick: () => void window.osp.invoke('dismiss-source-changed'),
+        }),
+      )
+    : null;
+
   app.replaceChildren(
     h(
       'div',
@@ -467,6 +492,7 @@ function renderToolbar(s: ShellState) {
       displays,
       play,
     ),
+    ...(changed ? [changed] : []),
   );
 }
 
@@ -485,6 +511,7 @@ function deck() {
     step: 'Preparing deck…',
     error: null,
     notices: [],
+    sourceChanged: null,
     presentations: [],
     currentSlideId: null,
     show: 'idle',
