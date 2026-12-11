@@ -25,7 +25,7 @@ export function displayChoice(): DisplayChoice | null {
 }
 
 export function setDisplayChoice(choice: DisplayChoice | null): void {
-  current = choice;
   if (choice) writeFileSync(file(), `${JSON.stringify(choice)}\n`);
   else rmSync(file(), { force: true });
+  current = choice;
 }

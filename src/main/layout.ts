@@ -9,11 +9,28 @@ export type ShowLayout =
 export type DisplayRef = { id: number; label: string };
 export type DisplayChoice = { slides: DisplayRef; presenter: DisplayRef };
 
-// The same display again: same id, or else the only display with that name
-// (macOS can give a display a new id after it was plugged in again).
+export function displayName(d: DisplayInfo): string {
+  return d.label || (d.internal ? 'Built-in display' : 'Display');
+}
+
+const ORDINALS = ['1st', '2nd', '3rd'];
+
+// Menu text for a display. Two displays of the same model get their place
+// from the left, so the menu tells them apart.
+export function displayMenuLabel(d: DisplayInfo, all: DisplayInfo[]): string {
+  const text = `${displayName(d)} · ${d.bounds.width}×${d.bounds.height}`;
+  const twins = all.filter((x) => `${displayName(x)} · ${x.bounds.width}×${x.bounds.height}` === text);
+  if (twins.length < 2) return text;
+  const n = twins.sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y).indexOf(d);
+  return `${text} · ${ORDINALS[n] ?? `${n + 1}th`} from left`;
+}
+
+// The same display again: same id and name, or else the only display with
+// that name. macOS gives a display a new id when it is plugged in again, and
+// can give an old id to another display.
 export function findDisplay(ref: DisplayRef, displays: DisplayInfo[]): DisplayInfo | undefined {
   const byId = displays.find((d) => d.id === ref.id);
-  if (byId) return byId;
+  if (byId && (!ref.label || !byId.label || byId.label === ref.label)) return byId;
   const named = ref.label ? displays.filter((d) => d.label === ref.label) : [];
   return named.length === 1 ? named[0] : undefined;
 }

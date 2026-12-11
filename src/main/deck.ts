@@ -9,7 +9,7 @@ import { resumeRoute } from './route';
 import { sourceSignature, watchSource } from './watch';
 import { coreSupport, newerMessage, unsupportedMessage } from './support';
 import { displayChoice, setDisplayChoice } from './display-choice';
-import { computeLayout, type DisplayChoice, type DisplayInfo } from './layout';
+import { computeLayout, type DisplayChoice, type DisplayInfo, displayMenuLabel, displayName, findDisplay } from './layout';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
 import { copyFolder, extractZip, IntakeError, inputKind } from './intake';
 import { askForLocalNetwork, deckLanHosts } from './lan';
@@ -71,9 +71,6 @@ function displayCount(): number {
   return showDisplays().length;
 }
 
-function displayName(d: DisplayInfo): string {
-  return d.label || (d.internal ? 'Built-in display' : 'Display');
-}
 
 export class DeckSession {
   readonly window: BaseWindow;
@@ -159,6 +156,8 @@ export class DeckSession {
     });
     this.watchStartKeys(this.shell.webContents);
     this.window.on('resize', () => this.layout());
+    // With the lid closed the presenter view follows the deck window's display.
+    this.window.on('moved', () => this.updateDisplays());
     this.window.on('close', () => void this.dispose());
     this.layout();
     reveal(this.window);
@@ -166,6 +165,10 @@ export class DeckSession {
 
   get id(): string | null {
     return this.deckId;
+  }
+
+  get showRunning(): boolean {
+    return this.state.show !== 'idle';
   }
 
   get closing(): boolean {
@@ -244,6 +247,7 @@ export class DeckSession {
   }
 
   // Where the show would go now (before X swaps anything).
+  // Where slides and presenter view are now, also after X during a show.
   private layoutNow() {
     const list = showDisplays();
     const bounds = this.window.isDestroyed() ? null : this.window.getBounds();
@@ -252,7 +256,7 @@ export class DeckSession {
       layout: computeLayout(list, {
         deckDisplayId: bounds ? screen.getDisplayMatching(bounds).id : null,
         primaryId: screen.getPrimaryDisplay().id,
-        swapped: false,
+        swapped: this.ctx.activeShow()?.isSwapped ?? false,
         choice: displayChoice(),
       }),
     };
@@ -275,18 +279,23 @@ export class DeckSession {
     if (layout?.kind !== 'dual') return;
     const { audience, presenter } = layout;
     const ref = (d: DisplayInfo) => ({ id: d.id, label: d.label ?? '' });
+    // A saved display that is not connected right now stays saved when the
+    // user changes the other role, so it is used again once it is back.
+    const saved = displayChoice();
+    const keep = (role: 'slides' | 'presenter', now: DisplayInfo) =>
+      saved && !findDisplay(saved[role], list) ? saved[role] : ref(now);
     const pick = (choice: DisplayChoice | null) => {
       setDisplayChoice(choice);
       this.ctx.displaysPicked();
     };
-    const label = (d: DisplayInfo) => `${displayName(d)} · ${d.bounds.width}×${d.bounds.height}`;
+    const label = (d: DisplayInfo) => displayMenuLabel(d, list);
     Menu.buildFromTemplate([
       { label: 'Slides on', enabled: false },
       ...list.map((d) => ({
         label: label(d),
         type: 'checkbox' as const,
         checked: d.id === audience.id,
-        click: () => pick({ slides: ref(d), presenter: ref(d.id === presenter.id ? audience : presenter) }),
+        click: () => pick({ slides: ref(d), presenter: keep('presenter', d.id === presenter.id ? audience : presenter) }),
       })),
       { type: 'separator' },
       { label: 'Presenter view on', enabled: false },
@@ -294,7 +303,7 @@ export class DeckSession {
         label: label(d),
         type: 'checkbox' as const,
         checked: d.id === presenter.id,
-        click: () => pick({ presenter: ref(d), slides: ref(d.id === audience.id ? presenter : audience) }),
+        click: () => pick({ presenter: ref(d), slides: keep('slides', d.id === audience.id ? presenter : audience) }),
       })),
       { type: 'separator' },
       { label: 'Choose Automatically', type: 'checkbox', checked: displayChoice() === null, click: () => pick(null) },

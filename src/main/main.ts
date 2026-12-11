@@ -148,6 +148,11 @@ function sessionFor(sender: Electron.WebContents): DeckSession | null {
   return null;
 }
 
+function showSession(): DeckSession | null {
+  for (const s of sessions) if (s.showRunning) return s;
+  return null;
+}
+
 function focusedSession(): DeckSession | null {
   for (const s of sessions) if (s.window.isFocused()) return s;
   const owner = [...sessions].find((s) => s.busy);
@@ -356,6 +361,9 @@ function refreshMenu() {
         { type: 'separator' },
         { label: 'Swap Displays (X)', enabled: showRunning, click: () => activeShow?.swap() },
         { label: 'Show or Hide Presenter View (P)', enabled: showRunning, click: () => activeShow?.togglePresenter() },
+        { type: 'separator' },
+        // Also reachable when the slides cover the deck window's toolbar.
+        { label: 'Choose Displays…', click: () => (showSession() ?? focusedSession())?.displayMenu() },
       ],
     },
     { role: 'windowMenu' },

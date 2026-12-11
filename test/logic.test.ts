@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { type KeyInput, showAction, startAction } from '../src/main/keys';
 import { isLanIPv4, lanHosts } from '../src/main/lan';
 import { parseState } from '../src/main/bridge-hub';
-import { computeLayout, type DisplayInfo, findDisplay } from '../src/main/layout';
+import { computeLayout, type DisplayInfo, displayMenuLabel, findDisplay } from '../src/main/layout';
 import { resumeRoute } from '../src/main/route';
 import {
   detectPackageManager,
@@ -221,6 +221,21 @@ describe('computeLayout with picked displays', () => {
     expect(findDisplay({ id: 77, label: 'EPSON PJ' }, all)?.id).toBe(3);
     const twin = named(4, 'EPSON PJ', false, 7272);
     expect(findDisplay({ id: 77, label: 'EPSON PJ' }, [...all, twin])).toBeUndefined();
+  });
+  it('does not trust an old id that macOS gave to another display', () => {
+    // The projector came back as id 8; id 3 now belongs to another monitor.
+    const projectorBack = named(8, 'EPSON PJ', false, 9000);
+    const other = named(3, 'Dell U2720Q', false, 5352);
+    expect(findDisplay({ id: 3, label: 'EPSON PJ' }, [laptop, other, projectorBack])?.id).toBe(8);
+    expect(findDisplay({ id: 3, label: 'EPSON PJ' }, [laptop, other])).toBeUndefined();
+  });
+  it('tells two monitors of the same model apart in the menu by their place', () => {
+    const left = named(5, 'DELL P2422H', false, 2000);
+    const right = named(6, 'DELL P2422H', false, 4000);
+    const list = [laptop, right, left];
+    expect(displayMenuLabel(left, list)).toBe('DELL P2422H · 1920×1080 · 1st from left');
+    expect(displayMenuLabel(right, list)).toBe('DELL P2422H · 1920×1080 · 2nd from left');
+    expect(displayMenuLabel(laptop, list)).toBe('Built-in Retina Display · 1512×982');
   });
 });
 

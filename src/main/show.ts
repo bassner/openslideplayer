@@ -281,6 +281,11 @@ export class Show {
     this.applyLayout(true);
   }
 
+  // True while X has swapped slides and presenter view.
+  get isSwapped(): boolean {
+    return this.swapped;
+  }
+
   // The user picked other displays: they apply as picked, not swapped.
   displaysPicked() {
     this.swapped = false;
