@@ -1,11 +1,36 @@
-<img src="build/icon.png" width="96" height="96" alt="">
+<div align="center">
 
-# OpenSlidePlayer (OSP)
+<img src="build/icon.png" width="128" height="128" alt="OpenSlidePlayer icon">
 
-Open any [open-slide](https://github.com/open-slide/open-slide) deck like a normal Mac app and present it like Keynote.
-Drop a `.zip` or a folder on the app. You get the normal open-slide view in a window. Press **Play**: slides go fullscreen on the projector, the presenter view (notes, next slide, timer) on your laptop.
+# OpenSlidePlayer
 
-No Node, no terminal, no `npm install`. OSP brings its own open-slide and Node.js.
+**Present [open-slide](https://github.com/open-slide/open-slide) decks on your Mac like Keynote.**<br>
+Drop a zip or a folder on the app and press Play.
+
+[![Latest release](https://img.shields.io/github/v/release/bassner/openslideplayer?label=release)](https://github.com/bassner/openslideplayer/releases/latest)
+[![macOS 13.5+ on Apple Silicon](https://img.shields.io/badge/macOS-13.5%2B%20%C2%B7%20Apple%20Silicon-000?logo=apple)](#install)
+[![Homebrew](https://img.shields.io/badge/Homebrew-bassner%2Ftap-FBB040?logo=homebrew&logoColor=white)](#install)
+[![License: AGPL-3.0](https://img.shields.io/github/license/bassner/openslideplayer)](LICENSE)
+
+[Install](#install) · [Open a deck](#open-a-deck) · [Present](#present) · [Known limits](#known-limits)
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/deck-dark.png">
+  <img src="docs/images/deck-light.png" width="800" alt="An open-slide deck open in OpenSlidePlayer, with the Play button in the toolbar">
+</picture>
+
+</div>
+
+## Features
+
+- No Node, no terminal, no `npm install`. OpenSlidePlayer (OSP) brings its own open-slide and Node.js. You get the normal open-slide view in a window.
+- Press **Play**: the slides go fullscreen on the projector, and your laptop shows the notes, the next slide and a timer. If the projector is unplugged during the talk, the show moves to the remaining display and stays on the same slide.
+- Most decks need no install. A deck you opened once opens again at once, also without internet.
+- OSP works on a copy and never changes your zip or folder. open-slide's editor and agent panel are switched off, so nobody changes the deck by accident during a talk.
+- When you change the original while the deck is open, a bar offers **Update**, and OSP shows the new version on the same page.
+- OSP tells you when a new version of the app is out and downloads it only after you agree.
 
 ## Install
 
@@ -31,6 +56,13 @@ Any of these works:
 - **File → Open…** (⌘O).
 - In Finder: right-click the zip or folder → **Open With → OpenSlidePlayer**. OSP is never made the default app for zips.
 - Click a deck in the **Recent decks** list of the welcome window.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/welcome-dark.png">
+  <img src="docs/images/welcome-light.png" width="540" alt="The OpenSlidePlayer welcome window with the Open Deck button, a drop area and the list of recent decks">
+</picture>
+</p>
 
 The first time you open a deck, OSP asks once whether you trust it: a deck is a small program. The answer belongs to the zip file or folder: when it changes, or you open it again, OSP does not ask again.
 
