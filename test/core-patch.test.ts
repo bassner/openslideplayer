@@ -48,15 +48,19 @@ describe('open-slide editor patch', () => {
       'app/routes/slide.tsx': '{import.meta.env.DEV && (\n  <NotesDrawer slideId={slideId} />\n)}\n{import.meta.env.DEV && <Agent />}\n',
       'app/components/notes-drawer.tsx': drawer,
       'app/components/sidebar/sidebar.tsx': [
+        'const { folders, themesCount } = props;',
+        '<aside>',
         '<div className="flex items-center gap-2.5 px-4">',
         '  <img\n    src={logo}\n    alt=""\n  />',
         '  <h1>{t.home.appTitle}</h1>',
         '</div>',
+        "<FolderItem row={{ kind: 'all' }} />",
         "<FolderItem\n  row={{ kind: 'themes' }}\n  count={themesCount}\n  onDropSlide={() => {}}\n/>",
         '<div className="mt-5 flex h-6">',
         '  <span className="eyebrow">{t.home.folders}</span>',
         '</div>',
         "<FolderItem\n  row={{ kind: 'draft' }}\n  onDropSlide={onDropToDraft}\n/>",
+        '</aside>',
       ].join('\n'),
       'app/components/sidebar/sidebar-footer.tsx': 'const label = `v${config.version}`;\n',
     };
@@ -83,6 +87,36 @@ describe('open-slide editor patch', () => {
     writeFileSync(path.join(other, 'dist/index.js'), 'x;\n');
     expect(patchCore(other)).toMatchObject({ switches: 2, tweaks: 5 });
     expect(readFileSync(path.join(other, 'src/app/routes/slide.tsx'), 'utf8')).toContain('{false/*osp:no-editor*/ && (\n  <NotesDrawer');
+
+    // Also when only one of two text fields would become read-only.
+    const two = fakeCore({ ...files, 'app/components/notes-drawer.tsx': drawer + drawer });
+    mkdirSync(path.join(two, 'dist'));
+    writeFileSync(path.join(two, 'dist/index.js'), 'x;\n');
+    patchCore(two);
+    expect(readFileSync(path.join(two, 'src/app/routes/slide.tsx'), 'utf8')).toContain('{false/*osp:no-editor*/ && (\n  <NotesDrawer');
+  });
+
+  it('player tweaks skip sidebar code they cannot change safely', () => {
+    const sidebar = (body: string) => {
+      const core = fakeCore({ 'app/components/sidebar/sidebar.tsx': body });
+      mkdirSync(path.join(core, 'dist'));
+      writeFileSync(path.join(core, 'dist/index.js'), 'x;\n');
+      patchCore(core);
+      return readFileSync(path.join(core, 'src/app/components/sidebar/sidebar.tsx'), 'utf8');
+    };
+    const themes = "<FolderItem\n  row={{ kind: 'themes' }}\n  count={themesCount}\n/>";
+    // Inside a condition, not directly after a tag: wrapping it would not parse.
+    const inCondition = `<div>\n{ready && (\n  ${themes}\n)}\n</div>`;
+    expect(sidebar(inCondition)).toBe(inCondition);
+    // The count has another name now: the check would throw a ReferenceError.
+    const renamed = `<div>\n${themes.replace('themesCount', 'themeCount')}\n</div>`;
+    expect(sidebar(renamed)).toBe(renamed);
+    // A prop that holds an element: the match would end inside it.
+    const nested = `<div>\n<FolderItem\n  row={{ kind: 'themes' }}\n  count={themesCount}\n  icon={<Palette />}\n/>\n</div>`;
+    expect(sidebar(nested)).toBe(nested);
+    // The title block with a nested <div>: the match would end at the inner </div>.
+    const title = '<aside>\n<div className="a">\n  <img src={logo} />\n  <div>{t.home.appTitle}</div>\n</div>\n</aside>';
+    expect(sidebar(title)).toBe(title);
   });
 
   it('leaves hard-linked copies alone (pnpm store)', () => {
