@@ -58,3 +58,28 @@ describe('deck cache cleanup', () => {
     await expect(cache.removeOrphanPartitions()).resolves.toBeUndefined();
   });
 });
+
+describe('trusted zip files and folders', () => {
+  it('keeps approvals by path, apart from the cached copies', async () => {
+    const cache = await cacheWith([]);
+    expect(cache.isTrustedSource('/talks/a.zip')).toBe(false);
+    await cache.trustSource('/talks/a.zip');
+    await cache.trustSource('/talks/deck');
+    expect(cache.isTrustedSource('/talks/a.zip')).toBe(true);
+    expect(cache.isTrustedSource('/talks/../talks/deck')).toBe(true);
+    expect(cache.isTrustedSource('/talks/b.zip')).toBe(false);
+  });
+
+  it('takes over the paths of decks trusted before (0.1.0) once', async () => {
+    const cache = await cacheWith([]);
+    await cache.writeMeta({ id: 'aaaa', name: 'a', source: '/talks/old', createdAt: 0, lastOpened: 0, trusted: true, notices: [] });
+    await cache.writeMeta({ id: 'bbbb', name: 'b', source: '/talks/no', createdAt: 0, lastOpened: 0, trusted: false, notices: [] });
+    await cache.migrateTrust();
+    expect(cache.isTrustedSource('/talks/old')).toBe(true);
+    expect(cache.isTrustedSource('/talks/no')).toBe(false);
+    // Only once: later trusted copies are not added without an approval.
+    await cache.writeMeta({ id: 'cccc', name: 'c', source: '/talks/copy', createdAt: 0, lastOpened: 0, trusted: true, notices: [] });
+    await cache.migrateTrust();
+    expect(cache.isTrustedSource('/talks/copy')).toBe(false);
+  });
+});

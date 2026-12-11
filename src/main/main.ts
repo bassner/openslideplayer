@@ -402,6 +402,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await cache.clearStaging();
     await cache.removeOrphanPartitions();
+    await cache.migrateTrust();
     await cache.resetViteCaches(`${app.getVersion()} open-slide ${getRuntime().coreVersion}`);
     refreshMenu();
     startUpdater({

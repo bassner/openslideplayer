@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { countsForFolder, watchSource } from '../src/main/watch';
+import { countsForFolder, sourceSignature, watchSource } from '../src/main/watch';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const dirs: string[] = [];
@@ -35,7 +35,7 @@ describe('watchSource', () => {
     mkdirSync(path.join(dir, 'slides'));
     mkdirSync(path.join(dir, 'node_modules'));
     let calls = 0;
-    const stop = watchSource(dir, 'folder', () => calls++, 200);
+    const stop = watchSource(dir, 'folder', () => calls++, { quietMs: 200 });
     await sleep(300);
     writeFileSync(path.join(dir, 'node_modules', 'x.js'), '1');
     writeFileSync(path.join(dir, '.DS_Store'), '1');
@@ -55,7 +55,7 @@ describe('watchSource', () => {
     const zip = path.join(dir, 'deck.zip');
     writeFileSync(zip, 'old');
     let calls = 0;
-    const stop = watchSource(zip, 'zip', () => calls++, 200);
+    const stop = watchSource(zip, 'zip', () => calls++, { quietMs: 200 });
     await sleep(300);
     writeFileSync(path.join(dir, 'other.txt'), 'x');
     await sleep(600);
@@ -65,6 +65,27 @@ describe('watchSource', () => {
     await sleep(600);
     expect(calls).toBe(1);
     stop();
+  });
+
+  it('reports a change made after the original was read but before watching started', async () => {
+    const dir = tmp();
+    mkdirSync(path.join(dir, 'slides'));
+    writeFileSync(path.join(dir, 'slides', 'a.tsx'), 'old');
+    const baseline = sourceSignature(dir, 'folder');
+    await sleep(20);
+    writeFileSync(path.join(dir, 'slides', 'a.tsx'), 'saved while preparing');
+    let calls = 0;
+    const stop = watchSource(dir, 'folder', () => calls++, { baseline, quietMs: 200 });
+    await sleep(600);
+    expect(calls).toBe(1);
+    stop();
+    const unchanged = tmp();
+    writeFileSync(path.join(unchanged, 'a.txt'), 'x');
+    let none = 0;
+    const stop2 = watchSource(unchanged, 'folder', () => none++, { baseline: sourceSignature(unchanged, 'folder'), quietMs: 200 });
+    await sleep(600);
+    expect(none).toBe(0);
+    stop2();
   });
 
   it('does not throw for a source that is gone', () => {

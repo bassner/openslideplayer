@@ -63,6 +63,47 @@ export class DeckCache {
   private get aliasFile() {
     return path.join(this.root, 'aliases.json');
   }
+  private get trustFile() {
+    return path.join(this.root, 'trusted-sources.json');
+  }
+
+  // Trust belongs to the zip file or folder the person approved, by its path,
+  // apart from the cached copies (two paths with the same content share one).
+  isTrustedSource(source: string): boolean {
+    return this.readTrusted()?.includes(path.resolve(source)) ?? false;
+  }
+
+  private readTrusted(): string[] | null {
+    try {
+      const list = JSON.parse(readFileSync(this.trustFile, 'utf8'));
+      return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return null;
+    }
+  }
+
+  trustSource(source: string): Promise<void> {
+    return this.serial('trust', async () => {
+      const list = new Set(this.readTrusted() ?? []);
+      list.add(path.resolve(source));
+      await this.writeJson(this.trustFile, [...list].sort());
+    });
+  }
+
+  // Once, for decks trusted before trust was kept by path (OSP 0.1.0): the
+  // path each trusted copy came from counts as approved.
+  async migrateTrust(): Promise<void> {
+    if (this.readTrusted() !== null) return;
+    const sources = (await this.list()).filter((m) => m.trusted && m.source).map((m) => path.resolve(m.source));
+    await this.serial('trust', () => this.writeJson(this.trustFile, [...new Set(sources)].sort()));
+  }
+
+  private async writeJson(file: string, value: unknown) {
+    await fs.mkdir(this.root, { recursive: true });
+    const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(value));
+    await fs.rename(tmp, file);
+  }
 
   async newStagingDir(): Promise<string> {
     const dir = path.join(this.root, 'staging', randomBytes(6).toString('hex'));

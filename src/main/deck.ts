@@ -6,7 +6,7 @@ import { type BridgeMsg, onBridge, type PresenterState } from './bridge-hub';
 import { type DeckCache, type DeckMeta, hashFile, hashWorkspace, removeRootCaches } from './cache';
 import { patchCore } from './core-patch';
 import { resumeRoute } from './route';
-import { watchSource } from './watch';
+import { sourceSignature, watchSource } from './watch';
 import { coreSupport, newerMessage, unsupportedMessage } from './support';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
 import { copyFolder, extractZip, IntakeError, inputKind } from './intake';
@@ -75,6 +75,8 @@ export class DeckSession {
   private origin = '';
   // The folder or zip the deck was opened from.
   private source: string | null = null;
+  // sourceSignature() of that original when this window read it.
+  private baseline: { path: string; signature: string } | null = null;
   private logText = '';
   // When Vite last rebuilt its dependencies, and when the deck page last
   // finished loading. See settle().
@@ -301,6 +303,8 @@ export class DeckSession {
     this.set({ title: baseName });
     this.log(`Opening ${input}\n`);
     const kind = await inputKind(input);
+    // Before reading it: a save while the deck is prepared then still shows the Update bar.
+    this.baseline = { path: input, signature: sourceSignature(input, kind) };
 
     let zipKey: string | null = null;
     if (kind === 'zip') {
@@ -400,8 +404,10 @@ export class DeckSession {
     const workspace = cache.workspaceDir(id);
     this.workspace = workspace;
 
-    // Trust belongs to the zip file or folder: a changed or reopened original is never asked about again.
-    if (!meta.trusted && (await cache.list()).some((m) => m.id !== id && m.trusted && m.source === meta?.source)) {
+    // Trust belongs to the zip file or folder the person approved: a changed
+    // or reopened original from that path is never asked about again.
+    const opened = this.lastInput?.kind === 'path' ? this.lastInput.path : meta.source;
+    if (!meta.trusted && cache.isTrustedSource(opened)) {
       meta = (await cache.updateMeta(id, { trusted: true })) as DeckMeta;
       this.log('Trusted before: same zip file or folder.\n');
     }
@@ -420,6 +426,7 @@ export class DeckSession {
         return;
       }
       meta = (await cache.updateMeta(id, { trusted: true })) as DeckMeta;
+      await cache.trustSource(opened);
     }
 
     const prepared = meta.prepared;
@@ -542,7 +549,8 @@ export class DeckSession {
     void inputKind(source)
       .then((kind) => {
         if (this.closed || this.state.mode !== 'ready' || this.stopWatching) return;
-        this.stopWatching = watchSource(source, kind, () => this.sourceChanged(kind));
+        const baseline = this.baseline?.path === source ? this.baseline.signature : undefined;
+        this.stopWatching = watchSource(source, kind, () => this.sourceChanged(kind), { baseline });
       })
       .catch(() => {});
   }
