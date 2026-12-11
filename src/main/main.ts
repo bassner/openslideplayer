@@ -65,6 +65,10 @@ const ctx: AppContext = {
     if (sessions.size === 0 && !quitting) setTimeout(() => sessions.size === 0 && !quitting && showWelcome(), 0);
   },
   activeShow: () => activeShow,
+  displaysPicked() {
+    for (const s of sessions) s.updateDisplays();
+    activeShow?.displaysPicked();
+  },
   setActiveShow(show) {
     activeShow = show;
     refreshMenu();
@@ -180,6 +184,8 @@ ipcMain.handle('osp:shell', async (e, action: string, arg: unknown) => {
       return session?.play(undefined, undefined, anchorArg(arg));
     case 'switch-menu':
       return session?.switchMenu(anchorArg(arg));
+    case 'display-menu':
+      return session?.displayMenu(anchorArg(arg));
     case 'show-notices':
       return session?.showNotices();
     case 'end-show':

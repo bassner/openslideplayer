@@ -848,6 +848,24 @@ body.dragging .welcome::after {
   height: 15px;
 }
 
+.displays-pick {
+  -webkit-app-region: no-drag;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  cursor: default;
+}
+
+.displays-pick:hover,
+.displays-pick:focus-visible {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
 .live-dot {
   width: 7px;
   height: 7px;

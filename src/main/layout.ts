@@ -1,24 +1,47 @@
 export type Rect = { x: number; y: number; width: number; height: number };
-export type DisplayInfo = { id: number; internal: boolean; bounds: Rect; workArea: Rect };
+export type DisplayInfo = { id: number; label?: string; internal: boolean; bounds: Rect; workArea: Rect };
 
 export type ShowLayout =
   | { kind: 'dual'; audience: DisplayInfo; presenter: DisplayInfo }
   | { kind: 'single'; display: DisplayInfo };
 
+// A display the user picked, remembered by id and name.
+export type DisplayRef = { id: number; label: string };
+export type DisplayChoice = { slides: DisplayRef; presenter: DisplayRef };
+
+// The same display again: same id, or else the only display with that name
+// (macOS can give a display a new id after it was plugged in again).
+export function findDisplay(ref: DisplayRef, displays: DisplayInfo[]): DisplayInfo | undefined {
+  const byId = displays.find((d) => d.id === ref.id);
+  if (byId) return byId;
+  const named = ref.label ? displays.filter((d) => d.label === ref.label) : [];
+  return named.length === 1 ? named[0] : undefined;
+}
+
 // Keynote's rule: slides on the external display, presenter view on the
 // laptop. With no built-in panel (clamshell) the presenter goes where the
-// deck window is. Two displays always get two different roles.
+// deck window is. Two displays always get two different roles. Displays the
+// user picked (`choice`) win over this rule; a picked display that is not
+// connected falls back to it.
 export function computeLayout(
   displays: DisplayInfo[],
-  opts: { deckDisplayId: number | null; primaryId: number | null; swapped: boolean },
+  opts: { deckDisplayId: number | null; primaryId: number | null; swapped: boolean; choice?: DisplayChoice | null },
 ): ShowLayout | null {
   if (displays.length === 0) return null;
   if (displays.length === 1) return { kind: 'single', display: displays[0] as DisplayInfo };
-  const byId = (id: number | null) => displays.find((d) => d.id === id);
+  const pickedSlides = opts.choice ? findDisplay(opts.choice.slides, displays) : undefined;
+  const pickedPresenter = opts.choice ? findDisplay(opts.choice.presenter, displays) : undefined;
+  const free = displays.filter((d) => d.id !== pickedSlides?.id);
+  const byId = (id: number | null) => free.find((d) => d.id === id);
   const presenter =
-    displays.find((d) => d.internal) ?? byId(opts.deckDisplayId) ?? byId(opts.primaryId) ?? (displays[0] as DisplayInfo);
+    (pickedPresenter && pickedPresenter.id !== pickedSlides?.id ? pickedPresenter : undefined) ??
+    free.find((d) => d.internal) ??
+    byId(opts.deckDisplayId) ??
+    byId(opts.primaryId) ??
+    (free[0] as DisplayInfo);
   const others = displays.filter((d) => d.id !== presenter.id);
   // The largest other display is most likely the projector.
-  const audience = others.reduce((a, b) => (b.bounds.width * b.bounds.height > a.bounds.width * a.bounds.height ? b : a));
+  const audience =
+    pickedSlides ?? others.reduce((a, b) => (b.bounds.width * b.bounds.height > a.bounds.width * a.bounds.height ? b : a));
   return opts.swapped ? { kind: 'dual', audience: presenter, presenter: audience } : { kind: 'dual', audience, presenter };
 }

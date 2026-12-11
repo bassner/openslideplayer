@@ -15,6 +15,7 @@ type ShellState = {
   show: 'idle' | 'starting' | 'running';
   showError: string | null;
   displays: number;
+  displayHint: string;
 };
 type Recent = { id: string; name: string; lastOpened: number; source: string; kind: string; folder: string };
 type UpdateState =
@@ -420,12 +421,11 @@ function renderToolbar(s: ShellState) {
 
   const dual = s.displays > 1;
   const displays = h(
-    'span',
+    dual ? 'button' : 'span',
     {
-      class: 'displays',
-      title: dual
-        ? 'Slides on the external display, presenter view on this one. Press X during the show to swap.'
-        : 'One display: slides fill the screen. Press P during the show to see the presenter view.',
+      class: dual ? 'displays displays-pick' : 'displays',
+      title: s.displayHint,
+      onclick: dual ? (e: Event) => void window.osp.invoke('display-menu', anchorOf(e.currentTarget as Element)) : undefined,
     },
     icon(dual ? ICONS.twoDisplays : ICONS.oneDisplay),
     dual ? `${s.displays} displays` : '1 display',
@@ -519,6 +519,7 @@ function deck() {
     show: 'idle',
     showError: null,
     displays: 1,
+    displayHint: '',
   });
 }
 

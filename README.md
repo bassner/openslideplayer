@@ -87,6 +87,8 @@ Press **Play** in the toolbar, **⌥⌘P**, or **F5** (from the first page) / **
 | One display | Slides fullscreen. **P** switches to the presenter view and back. |
 | Projector plugged in or out during the talk | The show moves to the remaining display and stays on the same slide. |
 
+With more than two displays, OSP puts the slides on the largest external display and the presenter view on the laptop. To choose other displays, click **2 displays** (or 3, 4, …) in the toolbar and pick the display for the slides and for the presenter view, also during a show. OSP remembers the choice and uses it whenever those displays are connected; **Choose Automatically** goes back to the rule. **X** swaps the two during the show.
+
 The keys work no matter which OSP window is in front:
 
 | Key | Action |

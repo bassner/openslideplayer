@@ -1,6 +1,7 @@
 import { type BaseWindow, BrowserWindow, powerSaveBlocker, screen, type Session, type WebContents } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState, sendCommand } from './bridge-hub';
 import { type KeyInput, showAction, type WindowRole } from './keys';
+import { displayChoice } from './display-choice';
 import { computeLayout } from './layout';
 import { applyContentPolicy, contentWebPreferences } from './security';
 import { focus, reveal, showDisplays as displays } from './test-env';
@@ -280,6 +281,12 @@ export class Show {
     this.applyLayout(true);
   }
 
+  // The user picked other displays: they apply as picked, not swapped.
+  displaysPicked() {
+    this.swapped = false;
+    if (this.phase === 'running') this.applyLayout(true);
+  }
+
   togglePresenter() {
     if (this.phase !== 'running') return;
     if (displays().length >= 2) this.presenterHidden = !this.presenterHidden;
@@ -309,6 +316,7 @@ export class Show {
       deckDisplayId: deckBounds ? screen.getDisplayMatching(deckBounds).id : null,
       primaryId: screen.getPrimaryDisplay().id,
       swapped: this.swapped,
+      choice: displayChoice(),
     });
     if (!layout) return;
     if (layout.kind === 'dual') {

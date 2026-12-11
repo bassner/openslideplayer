@@ -1,13 +1,15 @@
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { BaseWindow, clipboard, dialog, Menu, WebContentsView } from 'electron';
+import { BaseWindow, clipboard, dialog, Menu, screen, WebContentsView } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState } from './bridge-hub';
 import { type DeckCache, type DeckMeta, hashFile, hashWorkspace, removeRootCaches } from './cache';
 import { patchCore } from './core-patch';
 import { resumeRoute } from './route';
 import { sourceSignature, watchSource } from './watch';
 import { coreSupport, newerMessage, unsupportedMessage } from './support';
+import { displayChoice, setDisplayChoice } from './display-choice';
+import { computeLayout, type DisplayChoice, type DisplayInfo } from './layout';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
 import { copyFolder, extractZip, IntakeError, inputKind } from './intake';
 import { askForLocalNetwork, deckLanHosts } from './lan';
@@ -40,6 +42,8 @@ export type ShellState = {
   show: 'idle' | 'starting' | 'running';
   showError: string | null;
   displays: number;
+  // Where slides and presenter view go, for the toolbar's display button.
+  displayHint: string;
 };
 
 export type AppContext = {
@@ -55,6 +59,8 @@ export type AppContext = {
   release: (session: DeckSession) => void;
   activeShow: () => Show | null;
   setActiveShow: (show: Show | null) => void;
+  // The user picked displays for slides and presenter view.
+  displaysPicked: () => void;
 };
 
 // The label of open-slide's Present button in each of its languages (core/src/locale).
@@ -63,6 +69,10 @@ const HIDE_PRESENT_CSS = `${PRESENT_LABELS.map((l) => `header div:has(> button[a
 
 function displayCount(): number {
   return showDisplays().length;
+}
+
+function displayName(d: DisplayInfo): string {
+  return d.label || (d.internal ? 'Built-in display' : 'Display');
 }
 
 export class DeckSession {
@@ -109,6 +119,7 @@ export class DeckSession {
     show: 'idle',
     showError: null,
     displays: displayCount(),
+    displayHint: '',
   };
   private stopWatching: (() => void) | null = null;
   // A change seen during a show: offered when the show ends.
@@ -133,6 +144,7 @@ export class DeckSession {
       trafficLightPosition: { x: 18, y: 18 },
       backgroundColor: '#111113',
     });
+    this.state = { ...this.state, ...this.displayState() };
     this.shell = new WebContentsView({
       webPreferences: { preload: ctx.shellPreload, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
@@ -228,7 +240,65 @@ export class DeckSession {
   }
 
   updateDisplays() {
-    this.set({ displays: displayCount() });
+    this.set(this.displayState());
+  }
+
+  // Where the show would go now (before X swaps anything).
+  private layoutNow() {
+    const list = showDisplays();
+    const bounds = this.window.isDestroyed() ? null : this.window.getBounds();
+    return {
+      list,
+      layout: computeLayout(list, {
+        deckDisplayId: bounds ? screen.getDisplayMatching(bounds).id : null,
+        primaryId: screen.getPrimaryDisplay().id,
+        swapped: false,
+        choice: displayChoice(),
+      }),
+    };
+  }
+
+  private displayState(): Pick<ShellState, 'displays' | 'displayHint'> {
+    const { list, layout } = this.layoutNow();
+    if (layout?.kind !== 'dual') {
+      return { displays: list.length, displayHint: 'One display: slides fill the screen. Press P during the show to see the presenter view.' };
+    }
+    return {
+      displays: list.length,
+      displayHint: `Slides on ${displayName(layout.audience)}, presenter view on ${displayName(layout.presenter)}. Click to choose other displays. Press X during the show to swap.`,
+    };
+  }
+
+  // Lets the user pick the display for the slides and for the presenter view.
+  displayMenu(anchor?: { x: number; y: number }) {
+    const { list, layout } = this.layoutNow();
+    if (layout?.kind !== 'dual') return;
+    const { audience, presenter } = layout;
+    const ref = (d: DisplayInfo) => ({ id: d.id, label: d.label ?? '' });
+    const pick = (choice: DisplayChoice | null) => {
+      setDisplayChoice(choice);
+      this.ctx.displaysPicked();
+    };
+    const label = (d: DisplayInfo) => `${displayName(d)} · ${d.bounds.width}×${d.bounds.height}`;
+    Menu.buildFromTemplate([
+      { label: 'Slides on', enabled: false },
+      ...list.map((d) => ({
+        label: label(d),
+        type: 'checkbox' as const,
+        checked: d.id === audience.id,
+        click: () => pick({ slides: ref(d), presenter: ref(d.id === presenter.id ? audience : presenter) }),
+      })),
+      { type: 'separator' },
+      { label: 'Presenter view on', enabled: false },
+      ...list.map((d) => ({
+        label: label(d),
+        type: 'checkbox' as const,
+        checked: d.id === presenter.id,
+        click: () => pick({ presenter: ref(d), slides: ref(d.id === audience.id ? presenter : audience) }),
+      })),
+      { type: 'separator' },
+      { label: 'Choose Automatically', type: 'checkbox', checked: displayChoice() === null, click: () => pick(null) },
+    ]).popup({ window: this.window, x: anchor?.x, y: anchor?.y });
   }
 
   // --- opening ---------------------------------------------------------

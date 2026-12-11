@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { type KeyInput, showAction, startAction } from '../src/main/keys';
 import { isLanIPv4, lanHosts } from '../src/main/lan';
 import { parseState } from '../src/main/bridge-hub';
-import { computeLayout, type DisplayInfo } from '../src/main/layout';
+import { computeLayout, type DisplayInfo, findDisplay } from '../src/main/layout';
 import { resumeRoute } from '../src/main/route';
 import {
   detectPackageManager,
@@ -180,6 +180,47 @@ describe('computeLayout', () => {
   it('falls back to one display', () => {
     expect(computeLayout([laptop], { deckDisplayId: 1, primaryId: 1, swapped: false })).toMatchObject({ kind: 'single' });
     expect(computeLayout([], { deckDisplayId: null, primaryId: null, swapped: false })).toBeNull();
+  });
+});
+
+describe('computeLayout with picked displays', () => {
+  const named = (id: number, label: string, internal: boolean, x: number, w = 1920, h = 1080): DisplayInfo => ({
+    ...d(id, internal, x, w, h),
+    label,
+  });
+  const laptop = named(1, 'Built-in Retina Display', true, 0, 1512, 982);
+  const monitor = named(2, 'LG HDR 4K', false, 1512, 3840, 2160);
+  const projector = named(3, 'EPSON PJ', false, 5352, 1920, 1080);
+  const all = [laptop, monitor, projector];
+  const base = { deckDisplayId: 1, primaryId: 1, swapped: false };
+  const ref = (x: DisplayInfo) => ({ id: x.id, label: x.label ?? '' });
+
+  it('without a pick, slides go to the largest external display', () => {
+    expect(computeLayout(all, base)).toMatchObject({ audience: { id: 2 }, presenter: { id: 1 } });
+  });
+  it('puts slides and presenter view on the picked displays', () => {
+    const choice = { slides: ref(projector), presenter: ref(laptop) };
+    expect(computeLayout(all, { ...base, choice })).toMatchObject({ audience: { id: 3 }, presenter: { id: 1 } });
+    const other = { slides: ref(projector), presenter: ref(monitor) };
+    expect(computeLayout(all, { ...base, choice: other })).toMatchObject({ audience: { id: 3 }, presenter: { id: 2 } });
+    expect(computeLayout(all, { ...base, choice: other, swapped: true })).toMatchObject({ audience: { id: 2 }, presenter: { id: 3 } });
+  });
+  it('falls back to the rule for a picked display that is not connected', () => {
+    const gone = named(9, 'Hall B projector', false, 0);
+    expect(computeLayout(all, { ...base, choice: { slides: ref(gone), presenter: ref(laptop) } })).toMatchObject({
+      audience: { id: 2 },
+      presenter: { id: 1 },
+    });
+    // The picked slides display is there, the picked presenter display is not.
+    expect(computeLayout(all, { ...base, choice: { slides: ref(laptop), presenter: ref(gone) } })).toMatchObject({
+      audience: { id: 1 },
+      presenter: { id: 2 },
+    });
+  });
+  it('finds a display again by name when macOS gave it a new id, but not when two share the name', () => {
+    expect(findDisplay({ id: 77, label: 'EPSON PJ' }, all)?.id).toBe(3);
+    const twin = named(4, 'EPSON PJ', false, 7272);
+    expect(findDisplay({ id: 77, label: 'EPSON PJ' }, [...all, twin])).toBeUndefined();
   });
 });
 
