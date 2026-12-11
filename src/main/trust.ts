@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { listPresentations, readPackageJson } from './detect';
 import { deckLanHosts } from './lan';
-import { planInstall } from './prepare';
+import { extraPackages, planInstall } from './prepare';
 
 function prettyId(id: string): string {
   const words = id.replace(/[-_]+/g, ' ').trim();
@@ -83,23 +83,29 @@ function filesOutsideContent(root: string, rel = ''): Map<string, Buffer> {
   return out;
 }
 
-// A fingerprint of everything in a freshly unpacked deck that runs on the
-// Mac: package.json, lockfiles, the open-slide config and every other file
-// outside slides/, assets/ and themes/. Update keeps the trust given to the
-// earlier copy only when this stays the same. null (never the same) when the
-// config imports from those folders, since open-slide runs the config and its
-// imports in Node.
+// A fingerprint of everything in a freshly unpacked deck that can run on the
+// Mac: package.json, lockfiles, the open-slide config, every other file
+// outside slides/, assets/ and themes/, and the list of packages the slides
+// import that would need an install (a new one runs install scripts). Update
+// keeps the trust given to the earlier copy only when this stays the same.
+// null (never the same) when the config imports any local file: open-slide
+// runs the config and everything it imports in Node, and that can reach into
+// slides/ through other files.
 export function codeFingerprint(root: string): string | null {
   try {
     const files = filesOutsideContent(root);
     const hash = createHash('sha256');
     for (const rel of [...files.keys()].sort()) {
       const bytes = files.get(rel) as Buffer;
-      if (/^open-slide\.config\.[cm]?[jt]s$/.test(rel) && /\.\/?(slides|assets|themes)\//.test(bytes.toString('utf8'))) return null;
+      if (/^open-slide\.config\.[cm]?[jt]s$/.test(rel) && LOCAL_IMPORT.test(bytes.toString('utf8'))) return null;
       hash.update(`${rel}\0${bytes.length}\0`).update(bytes);
     }
+    hash.update(`packages\0${extraPackages(root).join('\0')}`);
     return hash.digest('hex');
   } catch {
     return null;
   }
 }
+
+// `from './x'`, `import('../x')`, `require('./x')`, `import './x'`.
+const LOCAL_IMPORT = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"`]\.{1,2}\//;

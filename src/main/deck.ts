@@ -465,14 +465,20 @@ export class DeckSession {
     // The open-slide OSP ships is patched at build time; a deck's own one here.
     if (core === 'own') {
       let full = false;
+      let changed = 0;
       try {
-        const { switches, changed, left } = patchCore(path.join(workspace, 'node_modules', '@open-slide', 'core'));
-        full = switches > 0 && left.length === 0;
-        // Vite's dependency cache would still hold the unpatched code.
-        if (changed > 0) await fs.rm(cache.viteCacheDir(id), { recursive: true, force: true });
+        const result = patchCore(path.join(workspace, 'node_modules', '@open-slide', 'core'));
+        full = result.switches > 0 && result.left.length === 0;
+        changed = result.changed;
       } catch (err) {
         this.log(`\nPatching open-slide failed: ${(err as Error).message}\n`);
       }
+      // Vite's dependency cache would still hold the unpatched code: also
+      // when an earlier start patched the files but could not clear it. A
+      // failure here stops the start.
+      const prebundled = path.join(cache.viteCacheDir(id), 'deps', '@open-slide_core.js');
+      const stale = await fs.readFile(prebundled, 'utf8').then((t) => /import\.meta\.env\.(DEV|PROD)\b/.test(t), () => false);
+      if (full && (changed > 0 || stale)) await fs.rm(cache.viteCacheDir(id), { recursive: true, force: true });
       // OSP only presents: a deck whose editor stays on does not open.
       if (!full) {
         throw new PrepareError(

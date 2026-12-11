@@ -123,6 +123,11 @@ export function scanImports(root: string): string[] {
   return [...out].sort();
 }
 
+// Packages the deck's source imports that OSP does not provide: they need an install.
+export function extraPackages(root: string): string[] {
+  return scanImports(root).filter((name) => !PROVIDED.has(name) && !BUILTINS.has(name) && !name.startsWith('@types/'));
+}
+
 export type InstallPlan = {
   needed: boolean;
   // Packages the deck imports that OSP does not provide.
@@ -144,9 +149,7 @@ export function planInstall(root: string, bundledCore: string): InstallPlan {
     !madeForV1 &&
     semver.validRange(wantedCore) !== null &&
     !semver.satisfies(bundledCore, wantedCore, { includePrerelease: true });
-  const missing = scanImports(root).filter(
-    (name) => !PROVIDED.has(name) && !BUILTINS.has(name) && !name.startsWith('@types/'),
-  );
+  const missing = extraPackages(root);
   return { needed: needsOwnCore || missing.length > 0, missing, needsOwnCore, wantedCore, madeForV1 };
 }
 

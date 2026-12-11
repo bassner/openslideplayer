@@ -70,7 +70,15 @@ describe('codeFingerprint', () => {
     expect(codeFingerprint(deck({ ...base, 'open-slide.config.ts': 'export default { port: 1 };' }))).not.toBe(a);
     expect(codeFingerprint(deck({ ...base, 'components/x.ts': 'x' }))).not.toBe(a);
   });
-  it('has none when the config imports from slides, assets or themes', () => {
+  it('has none when the config imports any local file', () => {
     expect(codeFingerprint(deck({ ...base, 'open-slide.config.ts': "import x from './slides/a/data';\nexport default {};" }))).toBeNull();
+    expect(codeFingerprint(deck({ ...base, 'open-slide.config.ts': "import { h } from './lib/helper';\nexport default {};" }))).toBeNull();
+    expect(codeFingerprint(deck({ ...base, 'open-slide.config.ts': "export default { x: require('../up') };" }))).toBeNull();
+    expect(codeFingerprint(deck({ ...base, 'open-slide.config.ts': "import { defineConfig } from '@open-slide/core';\nexport default {};" }))).not.toBeNull();
+  });
+  it('changes when a slide imports a package that needs an install', () => {
+    const a = codeFingerprint(deck(base));
+    expect(codeFingerprint(deck({ ...base, 'slides/a/index.tsx': "import c from 'canvas-confetti';\nA" }))).not.toBe(a);
+    expect(codeFingerprint(deck({ ...base, 'slides/a/index.tsx': "import { useState } from 'react';\nA" }))).toBe(a);
   });
 });
