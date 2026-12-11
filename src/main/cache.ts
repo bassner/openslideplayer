@@ -24,6 +24,8 @@ export type DeckMeta = {
   lastPath?: string;
   prepared?: PreparedInfo;
   notices: string[];
+  // codeFingerprint() of the original when it was copied (trust.ts).
+  codeHash?: string | null;
 };
 
 export class DeckCache {

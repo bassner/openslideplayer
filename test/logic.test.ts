@@ -109,13 +109,6 @@ describe('sanitizeWorkspace', () => {
     expect(JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).devDependencies).toEqual({});
     expect(readFileSync(path.join(dir, '.yarnrc.yml'), 'utf8')).toMatch(/^nodeLinker: node-modules$/m);
   });
-  it('sets a deploy base in the open-slide config to the root, and leaves a root base alone', async () => {
-    const dir = workspace({}, { 'open-slide.config.ts': "export default {\n  base: '/talks/',\n  port: 5173,\n};\n" });
-    expect(await sanitizeWorkspace(dir)).toHaveLength(1);
-    expect(readFileSync(path.join(dir, 'open-slide.config.ts'), 'utf8')).toBe("export default {\n  base: '/',\n  port: 5173,\n};\n");
-    const root = workspace({}, { 'open-slide.config.ts': 'export default { base: "/" };\n' });
-    expect(await sanitizeWorkspace(root)).toHaveLength(0);
-  });
 });
 
 const d = (id: number, internal: boolean, x: number, w = 1920, h = 1080): DisplayInfo => ({

@@ -169,19 +169,6 @@ export async function sanitizeWorkspace(root: string): Promise<string[]> {
     }
     if (changed) await fs.writeFile(file, `${JSON.stringify(pkg, null, 2)}\n`);
   }
-  // A deploy path (`base: '/talks/'`) moves the deck page away from the root,
-  // where OSP loads it. open-slide ignores it under OSP from 2.4.0 on; for a
-  // deck's own older open-slide the copy's config is set to the root.
-  for (const name of ['open-slide.config.ts', 'open-slide.config.mts', 'open-slide.config.js', 'open-slide.config.mjs']) {
-    const config = path.join(root, name);
-    if (!existsSync(config)) continue;
-    const text = readFileSync(config, 'utf8');
-    const next = text.replace(/(\bbase\s*:\s*)(['"`])(?!\/\2)[^'"`\n]*\2/g, "$1'/'");
-    if (next !== text) {
-      await fs.writeFile(config, next);
-      notes.push(`Set "base" in ${name} to "/" (OSP serves the deck at the root).`);
-    }
-  }
   // Yarn Plug'n'Play leaves no node_modules for Vite to resolve from.
   const yarnrc = path.join(root, '.yarnrc.yml');
   if (existsSync(yarnrc)) {

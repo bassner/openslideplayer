@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { listPresentations, readPackageJson } from './detect';
 import { deckLanHosts } from './lan';
@@ -63,4 +64,42 @@ export function trustDetail(workspace: string, source: string, bundledCore: stri
     lines.join('\n'),
     'OpenSlidePlayer asks once per deck.',
   ].join('\n\n');
+}
+
+// Folders whose files only the deck page uses (in the sandboxed page, or read
+// as text). Changes there run no new code on the Mac.
+const CONTENT_DIRS = ['slides', 'assets', 'themes'];
+
+function filesOutsideContent(root: string, rel = ''): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  for (const e of readdirSync(path.join(root, rel), { withFileTypes: true })) {
+    const relPath = rel ? `${rel}/${e.name}` : e.name;
+    if (!rel && CONTENT_DIRS.includes(e.name)) continue;
+    if (e.isDirectory()) {
+      if (e.name === 'node_modules') continue;
+      for (const [k, v] of filesOutsideContent(root, relPath)) out.set(k, v);
+    } else if (e.isFile()) out.set(relPath, readFileSync(path.join(root, relPath)));
+  }
+  return out;
+}
+
+// A fingerprint of everything in a freshly unpacked deck that runs on the
+// Mac: package.json, lockfiles, the open-slide config and every other file
+// outside slides/, assets/ and themes/. Update keeps the trust given to the
+// earlier copy only when this stays the same. null (never the same) when the
+// config imports from those folders, since open-slide runs the config and its
+// imports in Node.
+export function codeFingerprint(root: string): string | null {
+  try {
+    const files = filesOutsideContent(root);
+    const hash = createHash('sha256');
+    for (const rel of [...files.keys()].sort()) {
+      const bytes = files.get(rel) as Buffer;
+      if (/^open-slide\.config\.[cm]?[jt]s$/.test(rel) && /\.\/?(slides|assets|themes)\//.test(bytes.toString('utf8'))) return null;
+      hash.update(`${rel}\0${bytes.length}\0`).update(bytes);
+    }
+    return hash.digest('hex');
+  } catch {
+    return null;
+  }
 }

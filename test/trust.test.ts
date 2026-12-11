@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { trustDetail } from '../src/main/trust';
+import { codeFingerprint, trustDetail } from '../src/main/trust';
 
 const made: string[] = [];
 function deck(pkg: object, slides: Record<string, string>): string {
@@ -44,5 +44,33 @@ describe('trust question', () => {
     expect(text).toContain('Created: not stated');
     expect(text).toContain('Extra packages the slides import: none');
     expect(text).not.toContain('Your network');
+  });
+});
+
+describe('codeFingerprint', () => {
+  const deck = (files: Record<string, string>) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'osp-fp-'));
+    made.push(dir);
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      writeFileSync(path.join(dir, rel), text);
+    }
+    return dir;
+  };
+  const base = { 'package.json': '{"name":"d"}', 'open-slide.config.ts': 'export default {};', 'slides/a/index.tsx': 'A' };
+  it('stays the same when only slides, assets or themes change', () => {
+    const a = codeFingerprint(deck(base));
+    expect(a).not.toBeNull();
+    expect(codeFingerprint(deck({ ...base, 'slides/a/index.tsx': 'B', 'assets/x.png': 'x', 'themes/t.md': 't' }))).toBe(a);
+  });
+  it('changes with package.json, lockfiles, the config or other files', () => {
+    const a = codeFingerprint(deck(base));
+    expect(codeFingerprint(deck({ ...base, 'package.json': '{"name":"d","scripts":{"postinstall":"x"}}' }))).not.toBe(a);
+    expect(codeFingerprint(deck({ ...base, 'package-lock.json': '{}' }))).not.toBe(a);
+    expect(codeFingerprint(deck({ ...base, 'open-slide.config.ts': 'export default { port: 1 };' }))).not.toBe(a);
+    expect(codeFingerprint(deck({ ...base, 'components/x.ts': 'x' }))).not.toBe(a);
+  });
+  it('has none when the config imports from slides, assets or themes', () => {
+    expect(codeFingerprint(deck({ ...base, 'open-slide.config.ts': "import x from './slides/a/data';\nexport default {};" }))).toBeNull();
   });
 });

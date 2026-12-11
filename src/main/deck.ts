@@ -16,7 +16,7 @@ import { applyContentPolicy, contentWebPreferences, deckSession } from './securi
 import { coreBinFor, DeckServer } from './server';
 import { startAction } from './keys';
 import { Show } from './show';
-import { presentationTitle, trustDetail } from './trust';
+import { codeFingerprint, presentationTitle, trustDetail } from './trust';
 import { focus, homeWorkArea, reveal, showDisplays } from './test-env';
 
 const TOOLBAR_HEIGHT = 52;
@@ -113,8 +113,8 @@ export class DeckSession {
   private changedDuringShow: 'folder' | 'zip' | null = null;
   // Kept across Update, so the new copy opens on the same page.
   private carryPath: string | null = null;
-  // Update of a deck the person already trusted: the new copy comes from the same original.
-  private carryTrust = false;
+  // Update of a deck the person already trusted: the code fingerprint of that copy.
+  private carryTrust: string | null = null;
 
   constructor(private readonly ctx: AppContext) {
     const work = homeWorkArea();
@@ -309,8 +309,11 @@ export class DeckSession {
       this.step('Checking the zip…');
       zipKey = `zip:${await hashFile(input)}`;
       const known = cache.aliasFor(zipKey);
-      if (known && cache.isReady(known)) {
+      // Not a copy that is being deleted right now: then unpack again.
+      if (known && !this.ctx.forgetting(known) && cache.isReady(known)) {
         this.log('Opened before: using the prepared copy.\n');
+        // Recent decks then open and watch the zip opened last.
+        await cache.updateMeta(known, { source: input });
         return known;
       }
     }
@@ -367,6 +370,8 @@ export class DeckSession {
       if (zipKey && roots.length === 1) await cache.setAlias(zipKey, id);
       if (!live()) return null;
       if (!cache.isReady(id)) {
+        // Before OSP changes anything in the copy (package.json, lockfiles).
+        const codeHash = codeFingerprint(root);
         await cache.adopt(root, id);
         const name = workspaceName(cache.workspaceDir(id), baseName);
         const old = cache.readMeta(id);
@@ -376,7 +381,9 @@ export class DeckSession {
           source: input,
           createdAt: old?.createdAt ?? Date.now(),
           lastOpened: Date.now(),
-          trusted: old?.trusted || this.carryTrust,
+          // Same code as the trusted copy it updates: only slides, assets or themes changed.
+          trusted: old?.trusted || (codeHash !== null && codeHash === this.carryTrust),
+          codeHash,
           port: old?.port,
           notices: [],
         });
@@ -386,7 +393,7 @@ export class DeckSession {
       }
       return id;
     } finally {
-      this.carryTrust = false;
+      this.carryTrust = null;
       await fs.rm(staging, { recursive: true, force: true });
     }
   }
@@ -463,8 +470,15 @@ export class DeckSession {
         full = switches > 0 && left.length === 0;
         // Vite's dependency cache would still hold the unpatched code.
         if (changed > 0) await fs.rm(cache.viteCacheDir(id), { recursive: true, force: true });
-      } catch {}
-      if (!full) this.log("This deck's own open-slide may still show its editor. Changes are not saved.\n");
+      } catch (err) {
+        this.log(`\nPatching open-slide failed: ${(err as Error).message}\n`);
+      }
+      // OSP only presents: a deck whose editor stays on does not open.
+      if (!full) {
+        throw new PrepareError(
+          `This deck uses open-slide ${meta.prepared?.coreVersion ?? 'unknown'}. OpenSlidePlayer could not switch off its editor, so it does not open this deck. Check for an OpenSlidePlayer update.`,
+        );
+      }
     }
     const server = new DeckServer({
       runtime: rt,
@@ -544,7 +558,8 @@ export class DeckSession {
     const source = this.source;
     if (!source) return;
     this.carryPath = this.route.path !== '/' ? this.route.path : null;
-    this.carryTrust = !!(this.deckId && this.ctx.cache.readMeta(this.deckId)?.trusted);
+    const meta = this.deckId ? this.ctx.cache.readMeta(this.deckId) : null;
+    this.carryTrust = meta?.trusted && meta.codeHash ? meta.codeHash : null;
     this.openPath(source);
   }
 

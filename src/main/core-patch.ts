@@ -43,16 +43,39 @@ export function patchCore(coreDir: string): PatchResult {
     const before = readFileSync(file, 'utf8');
     const after = before.replace(DEV, `false${MARK}`).replace(PROD, `true${MARK}`);
     if (after !== before) {
-      // A new file, not a write into the old one: pnpm hard-links package
-      // files to its shared store, so writing in place would also change
-      // open-slide in every other project on this Mac.
-      const tmp = `${file}.osp-tmp`;
-      writeFileSync(tmp, after);
-      renameSync(tmp, file);
+      writeNew(file, after);
       changed++;
     }
     switches += after.split(MARK).length - 1;
     if (/import\.meta\.env\.(DEV|PROD)\b/.test(after)) left.push(rel);
   }
+  changed += rootBase(coreDir);
   return { switches, changed, left };
+}
+
+// open-slide before 2.4.0 serves the deck under the config's deploy path
+// (`base: '/talks/'`), but OSP loads it from the root; from 2.4.0 on
+// open-slide does this itself when an app runs it. Set in its Vite config.
+const BASE = 'base: config.base ?? "/"';
+function rootBase(coreDir: string): number {
+  let changed = 0;
+  const dist = path.join(coreDir, 'dist');
+  for (const name of readdirSync(dist)) {
+    if (!name.endsWith('.js')) continue;
+    const file = path.join(dist, name);
+    const before = readFileSync(file, 'utf8');
+    if (!before.includes(BASE)) continue;
+    writeNew(file, before.replaceAll(BASE, 'base: "/"/*osp:root-base*/'));
+    changed++;
+  }
+  return changed;
+}
+
+// A new file, not a write into the old one: pnpm hard-links package files to
+// its shared store, so writing in place would also change open-slide in every
+// other project on this Mac.
+function writeNew(file: string, text: string) {
+  const tmp = `${file}.osp-tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, file);
 }

@@ -53,6 +53,18 @@ describe('open-slide editor patch', () => {
     expect(readFileSync(store, 'utf8')).toBe('if (import.meta.env.DEV) edit();\n');
   });
 
+  it('serves an older core at the root, whatever base its config sets', () => {
+    const core = fakeCore({ 'app/a.tsx': 'x;\n' });
+    mkdirSync(path.join(core, 'dist'));
+    writeFileSync(path.join(core, 'dist/index.js'), 'x;\n');
+    writeFileSync(path.join(core, 'dist/config-ABC.js'), '\t\tbase: config.base ?? "/",\n');
+    writeFileSync(path.join(core, 'dist/config-NEW.js'), '\t\tbase: isManagedCore() ? "/" : config.base ?? "/",\n');
+    expect(patchCore(core).changed).toBe(1);
+    expect(readFileSync(path.join(core, 'dist/config-ABC.js'), 'utf8')).toBe('\t\tbase: "/"/*osp:root-base*/,\n');
+    expect(readFileSync(path.join(core, 'dist/config-NEW.js'), 'utf8')).toContain('isManagedCore() ? "/" : config.base');
+    expect(patchCore(core).changed).toBe(0);
+  });
+
   it('throws for a core without app source', () => {
     expect(() => patchCore(fakeCore({ 'other/a.ts': '' }))).toThrow();
   });
