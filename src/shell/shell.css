@@ -850,7 +850,7 @@ body.dragging .welcome::after {
 
 .displays-pick {
   -webkit-app-region: no-drag;
-  height: 28px;
+  height: 26px;
   padding: 0 8px;
   border: 0;
   border-radius: 7px;
@@ -862,8 +862,13 @@ body.dragging .welcome::after {
 
 .displays-pick:hover,
 .displays-pick:focus-visible {
-  background: var(--row-hover);
+  background: var(--bg-sunken);
   color: var(--text);
+}
+
+.displays-pick .chevron svg {
+  width: 10px;
+  height: 10px;
 }
 
 .live-dot {

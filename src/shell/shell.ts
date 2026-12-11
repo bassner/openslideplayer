@@ -429,6 +429,7 @@ function renderToolbar(s: ShellState) {
     },
     icon(dual ? ICONS.twoDisplays : ICONS.oneDisplay),
     dual ? `${s.displays} displays` : '1 display',
+    dual && h('span', { class: 'icon chevron', html: ICONS.chevronDown }),
   );
 
   let play: HTMLElement;
