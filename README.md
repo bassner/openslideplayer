@@ -161,6 +161,8 @@ scripts/release.sh --publish  # then: tag, GitHub release, Homebrew cask
 
 It needs the Developer ID certificate in the keychain, a `notarytool` keychain profile (`NOTARY_PROFILE`, made once with `xcrun notarytool store-credentials`) and `gh` logged in.
 
+How it works, with references into open-slide's source: [docs/how-it-works.md](docs/how-it-works.md).
+
 ## License
 
 OpenSlidePlayer is free software under the [GNU Affero General Public License 3.0](LICENSE) (AGPL-3.0-only).
