@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 // open-slide shows its editor, comments, design panel, page and folder
@@ -43,7 +43,12 @@ export function patchCore(coreDir: string): PatchResult {
     const before = readFileSync(file, 'utf8');
     const after = before.replace(DEV, `false${MARK}`).replace(PROD, `true${MARK}`);
     if (after !== before) {
-      writeFileSync(file, after);
+      // A new file, not a write into the old one: pnpm hard-links package
+      // files to its shared store, so writing in place would also change
+      // open-slide in every other project on this Mac.
+      const tmp = `${file}.osp-tmp`;
+      writeFileSync(tmp, after);
+      renameSync(tmp, file);
       changed++;
     }
     switches += after.split(MARK).length - 1;

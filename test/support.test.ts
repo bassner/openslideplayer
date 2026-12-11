@@ -39,6 +39,7 @@ describe('supported open-slide versions', () => {
     // Can be served in range: no reason to replace it.
     expect(runsOnBundled('>=1.0.0', '2.6.0')).toBe(false);
     expect(runsOnBundled('^1.0.0 || ^2.0.0', '2.6.0')).toBe(false);
+    expect(runsOnBundled('^1.0.0 || ^3.0.0', '2.6.0')).toBe(false);
     // Older than 1 or another major: still not opened.
     expect(runsOnBundled('^0.0.16', '2.6.0')).toBe(false);
     expect(runsOnBundled('^3.0.0', '2.6.0')).toBe(false);

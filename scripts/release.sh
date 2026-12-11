@@ -209,7 +209,7 @@ Install: open the DMG and drag OpenSlidePlayer to Applications, or \`brew instal
 - \`$ffmpeg\`: FFmpeg (LGPL 2.1), which Electron $electron_version ships as \`libffmpeg.dylib\`: Chromium $chrome_version's revision $ffmpeg_rev.
 - \`$electron\`: Electron $electron_version source, with its FFmpeg patches and build settings.
 
-The other packages inside the app keep their files as published; all licenses are in the app under Help → Third-Party Licenses.
+The other packages inside the app keep their files as published, except \`@open-slide/core\`: OpenSlidePlayer switches off its editor and agent panel (\`scripts/patch-open-slide.mjs\` and \`src/main/core-patch.ts\` in the source archive). All licenses are in the app under Help → Third-Party Licenses.
 NOTES
     gh release create "$tag" -R "$repo" --draft --verify-tag --title "OpenSlidePlayer $version" --notes-file "$work/notes.md"
   fi

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -40,6 +40,17 @@ describe('open-slide editor patch', () => {
     expect(readFileSync(path.join(core, 'src/app/lib/slide-errors.ts'), 'utf8')).toContain('import.meta.env.DEV');
     expect(readFileSync(path.join(core, 'src/app/lib/x.test.ts'), 'utf8')).toContain('import.meta.env.DEV');
     expect(readFileSync(path.join(core, 'src/vite/server.ts'), 'utf8')).toContain('import.meta.env.DEV');
+  });
+
+  it('leaves hard-linked copies alone (pnpm store)', () => {
+    const core = fakeCore({ 'app/a.tsx': 'if (import.meta.env.DEV) edit();\n' });
+    mkdirSync(path.join(core, 'dist'));
+    writeFileSync(path.join(core, 'dist/index.js'), 'x;\n');
+    const store = path.join(core, 'store-copy.tsx');
+    linkSync(path.join(core, 'src/app/a.tsx'), store);
+    patchCore(core);
+    expect(readFileSync(path.join(core, 'src/app/a.tsx'), 'utf8')).toContain('false/*osp:no-editor*/');
+    expect(readFileSync(store, 'utf8')).toBe('if (import.meta.env.DEV) edit();\n');
   });
 
   it('throws for a core without app source', () => {

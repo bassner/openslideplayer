@@ -49,6 +49,7 @@ const ctx: AppContext = {
   shellHtml: assetPath('shell', 'index.html'),
   shellPreload: assetPath('preload', 'shell.js'),
   bridgePreload: assetPath('preload', 'bridge.js'),
+  forgetting: (id) => forgetting.has(id),
   claim(id, session) {
     const owner = owners.get(id);
     if (owner && owner !== session && sessions.has(owner)) return owner;
@@ -68,6 +69,7 @@ const ctx: AppContext = {
     activeShow = show;
     refreshMenu();
     welcome?.webContents.send('osp:update-changed');
+    if (!show) for (const s of sessions) s.offerPendingChange();
   },
 };
 
@@ -85,7 +87,7 @@ function openPath(p: string) {
 }
 
 function openCached(id: string) {
-  if (quitting) return;
+  if (quitting || forgetting.has(id)) return;
   const owner = owners.get(id);
   if (owner && sessions.has(owner) && !owner.closing) {
     owner.focus();
@@ -234,9 +236,18 @@ ipcMain.on('osp:drop', (e, paths: unknown) => {
   for (const p of paths) if (typeof p === 'string' && path.isAbsolute(p) && existsSync(p)) openPath(p);
 });
 
+// Decks being deleted: opening one from the recent list waits until it is gone.
+const forgetting = new Set<string>();
+
 async function forgetDeck(id: string) {
-  await clearDeckSession(id);
-  await cache.remove(id);
+  if (owners.has(id) || forgetting.has(id)) return;
+  forgetting.add(id);
+  try {
+    await clearDeckSession(id);
+    await cache.remove(id);
+  } finally {
+    forgetting.delete(id);
+  }
 }
 
 async function clearCache() {

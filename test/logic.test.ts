@@ -6,6 +6,7 @@ import { type KeyInput, showAction, startAction } from '../src/main/keys';
 import { isLanIPv4, lanHosts } from '../src/main/lan';
 import { parseState } from '../src/main/bridge-hub';
 import { computeLayout, type DisplayInfo } from '../src/main/layout';
+import { resumeRoute } from '../src/main/route';
 import { detectPackageManager, importedPackages, planInstall, sanitizeWorkspace } from '../src/main/prepare';
 
 const made: string[] = [];
@@ -107,6 +108,13 @@ describe('sanitizeWorkspace', () => {
     expect(notes.length).toBe(2);
     expect(JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).devDependencies).toEqual({});
     expect(readFileSync(path.join(dir, '.yarnrc.yml'), 'utf8')).toMatch(/^nodeLinker: node-modules$/m);
+  });
+  it('sets a deploy base in the open-slide config to the root, and leaves a root base alone', async () => {
+    const dir = workspace({}, { 'open-slide.config.ts': "export default {\n  base: '/talks/',\n  port: 5173,\n};\n" });
+    expect(await sanitizeWorkspace(dir)).toHaveLength(1);
+    expect(readFileSync(path.join(dir, 'open-slide.config.ts'), 'utf8')).toBe("export default {\n  base: '/',\n  port: 5173,\n};\n");
+    const root = workspace({}, { 'open-slide.config.ts': 'export default { base: "/" };\n' });
+    expect(await sanitizeWorkspace(root)).toHaveLength(0);
   });
 });
 
@@ -257,5 +265,17 @@ describe('bridge messages from deck code', () => {
   it('rejects broken states', () => {
     for (const bad of [null, 'x', {}, { index: -1, pageCount: 3 }, { index: 3, pageCount: 3 }, { index: 0, pageCount: 0 }, { index: 1.5, pageCount: 3 }, { index: 0, pageCount: 1e9 }])
       expect(parseState(bad)).toBeNull();
+  });
+});
+
+describe('resumeRoute', () => {
+  it('keeps the presentation and page, drops editor views', () => {
+    expect(resumeRoute('/s/main?p=3')).toBe('/s/main?p=3');
+    expect(resumeRoute('/s/main?view=assets&p=2')).toBe('/s/main?p=2');
+    expect(resumeRoute('/s/main?view=assets')).toBe('/s/main');
+    expect(resumeRoute('/s/main/presenter?p=1')).toBeNull();
+    expect(resumeRoute('/')).toBeNull();
+    expect(resumeRoute(undefined)).toBeNull();
+    expect(resumeRoute('/s/main?p=0')).toBe('/s/main');
   });
 });

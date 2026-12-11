@@ -5,6 +5,7 @@ import { BaseWindow, clipboard, dialog, Menu, WebContentsView } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState } from './bridge-hub';
 import { type DeckCache, type DeckMeta, hashFile, hashWorkspace, removeRootCaches } from './cache';
 import { patchCore } from './core-patch';
+import { resumeRoute } from './route';
 import { watchSource } from './watch';
 import { coreSupport, newerMessage, unsupportedMessage } from './support';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
@@ -48,6 +49,8 @@ export type AppContext = {
   shellPreload: string;
   bridgePreload: string;
   // Returns the session that already owns this deck, after registering the caller if none does.
+  // True while the deck's cached copy is being deleted.
+  forgetting: (deckId: string) => boolean;
   claim: (deckId: string, session: DeckSession) => DeckSession;
   release: (session: DeckSession) => void;
   activeShow: () => Show | null;
@@ -110,6 +113,8 @@ export class DeckSession {
   private changedDuringShow: 'folder' | 'zip' | null = null;
   // Kept across Update, so the new copy opens on the same page.
   private carryPath: string | null = null;
+  // Update of a deck the person already trusted: the new copy comes from the same original.
+  private carryTrust = false;
 
   constructor(private readonly ctx: AppContext) {
     const work = homeWorkArea();
@@ -158,6 +163,8 @@ export class DeckSession {
   // Claims the deck for this window. A window that is still closing keeps its
   // claim until it has cleaned up; then this one takes over.
   private async claimDeck(id: string): Promise<DeckSession> {
+    // Deleted from the recent list just now: wait until it is gone, then prepare it again.
+    while (this.ctx.forgetting(id)) await new Promise((r) => setTimeout(r, 100));
     let owner = this.ctx.claim(id, this);
     while (owner !== this && owner.closing) {
       await owner.disposed;
@@ -369,7 +376,7 @@ export class DeckSession {
           source: input,
           createdAt: old?.createdAt ?? Date.now(),
           lastOpened: Date.now(),
-          trusted: old?.trusted ?? false,
+          trusted: old?.trusted || this.carryTrust,
           port: old?.port,
           notices: [],
         });
@@ -379,6 +386,7 @@ export class DeckSession {
       }
       return id;
     } finally {
+      this.carryTrust = false;
       await fs.rm(staging, { recursive: true, force: true });
     }
   }
@@ -487,7 +495,7 @@ export class DeckSession {
     const presentations = listPresentations(workspace).map((p) => ({ id: p, title: presentationTitle(workspace, p) }));
     this.ensureContent(id);
     const only = presentations.length === 1 ? presentations[0] : undefined;
-    const lastPath = this.carryPath ?? meta.lastPath;
+    const lastPath = resumeRoute(this.carryPath ?? meta.lastPath);
     this.carryPath = null;
     const lastSlide = lastPath ? /^\/s\/([^/?]+)/.exec(lastPath)?.[1] : undefined;
     const resumable = lastSlide && presentations.some((p) => encodeURIComponent(p.id) === lastSlide);
@@ -504,8 +512,9 @@ export class DeckSession {
     if (!live()) return;
     this.set({ mode: 'ready', notices, presentations, step: '' });
     this.content?.webContents.focus();
-    this.source = meta.source;
-    this.watchSource(meta.source);
+    // The path this window opened: a byte-identical zip elsewhere shares the cached copy and its saved source.
+    this.source = this.lastInput?.kind === 'path' ? this.lastInput.path : meta.source;
+    this.watchSource(this.source);
   }
 
   // --- the original changed ----------------------------------------------
@@ -532,10 +541,20 @@ export class DeckSession {
   // Update: opens the original again in this window, on the same page.
   updateFromSource() {
     if (this.state.show !== 'idle' || this.ctx.activeShow()) return;
-    const source = this.lastInput?.kind === 'path' ? this.lastInput.path : this.source;
+    const source = this.source;
     if (!source) return;
     this.carryPath = this.route.path !== '/' ? this.route.path : null;
+    this.carryTrust = !!(this.deckId && this.ctx.cache.readMeta(this.deckId)?.trusted);
     this.openPath(source);
+  }
+
+  // After any show ended (also another window's): offer a change seen during it.
+  offerPendingChange() {
+    if (!this.changedDuringShow || this.closed || this.state.mode !== 'ready') return;
+    // Still in a show (this window's ends a moment later): keep it for then.
+    if (this.state.show !== 'idle' || this.ctx.activeShow()) return;
+    this.set({ sourceChanged: this.changedDuringShow });
+    this.changedDuringShow = null;
   }
 
   dismissSourceChanged() {
@@ -781,8 +800,7 @@ export class DeckSession {
     if (this.myShow === show) this.myShow = null;
     this.set({ show: 'idle', showError: error ?? null });
     if (error) this.log(`\n✕ Show: ${error}\n`);
-    if (this.changedDuringShow && this.state.mode === 'ready') this.set({ sourceChanged: this.changedDuringShow });
-    this.changedDuringShow = null;
+    this.offerPendingChange();
     if (this.closed || !this.content) return;
     this.focus();
     this.content.webContents.focus();

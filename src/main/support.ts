@@ -31,8 +31,8 @@ export function runsOnBundled(range: string, bundled: string): boolean {
   return (
     semver.major(bundled) === 2 &&
     semver.validRange(range) !== null &&
-    !rangeCanBeSupported(range, bundled) &&
-    semver.intersects(range, MADE_FOR_V1, { includePrerelease: true })
+    // Every version the deck allows is an open-slide 1 (not, say, `^1 || ^3`).
+    semver.subset(range, MADE_FOR_V1, { includePrerelease: true })
   );
 }
 
