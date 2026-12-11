@@ -36,9 +36,13 @@ export function watchSource(
             if (file && !countsForFolder(String(file))) return;
             later();
           })
-        : // Zip tools often replace the file, so watch its folder; macOS does
-          // not always name the file in the event, the stat check decides.
-          watch(path.dirname(source), later);
+        : // Zip tools often replace the file, so watch its folder. macOS does
+          // not always name the file in the event: only events after which the
+          // zip itself differs restart the wait (a busy Downloads folder would
+          // otherwise keep postponing it).
+          watch(path.dirname(source), () => {
+            if (sourceSignature(source, kind) !== seen) later();
+          });
     watcher.on('error', () => stop());
     if (baseline !== undefined) later();
   } catch {
