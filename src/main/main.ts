@@ -72,6 +72,8 @@ const ctx: AppContext = {
   },
   setActiveShow(show) {
     activeShow = show;
+    // Toolbar hints follow the show's placement while it runs, their own after it.
+    for (const s of sessions) s.updateDisplays();
     refreshMenu();
     welcome?.webContents.send('osp:update-changed');
     if (!show) for (const s of sessions) s.offerPendingChange();

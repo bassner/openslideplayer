@@ -251,6 +251,15 @@ describe('computeLayout with picked displays', () => {
     expect(findDisplay(picked, [laptop, right])).toBeUndefined();
     expect(findDisplay({ ...displayRef(projector, all), id: 99 }, all)?.id).toBe(3);
   });
+  it('keeps the saved reference of the role the user did not change', () => {
+    const left = named(5, 'DELL P2422H', false, 2000);
+    const right = named(6, 'DELL P2422H', false, 4000);
+    const saved = { slides: displayRef(left, [laptop, left, right]), presenter: displayRef(laptop, [laptop, left, right]) };
+    // The twin is unplugged; only the presenter view moves.
+    const choice = choiceFor(left, monitor, 'presenter', saved, [laptop, left, monitor], base);
+    expect(choice.slides).toEqual(saved.slides);
+    expect(choice.slides.unique).toBe(false);
+  });
   it('keeps an unplugged projector saved when the rule still gives the picked layout', () => {
     // Projector away; slides fell back to the monitor. The user moves the
     // presenter view onto the monitor: the slides go to the laptop.

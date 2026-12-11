@@ -61,7 +61,10 @@ export function choiceFor(
 ): DisplayChoice {
   const now = { slides: displayRef(slides, displays), presenter: displayRef(presenter, displays) };
   const other = picked === 'slides' ? 'presenter' : 'slides';
-  if (!saved || findDisplay(saved[other], displays)) return now;
+  if (!saved) return now;
+  // The other role stays on its saved display: keep that reference as saved.
+  const savedOther = findDisplay(saved[other], displays);
+  if (savedOther) return savedOther.id === now[other].id ? { ...now, [other]: saved[other] } : now;
   const kept = { ...now, [other]: saved[other] };
   const result = computeLayout(displays, { ...basis, swapped: false, choice: kept });
   const same = result?.kind === 'dual' && result.audience.id === slides.id && result.presenter.id === presenter.id;

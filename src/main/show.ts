@@ -29,6 +29,7 @@ export class Show {
   private state: PresenterState | null = null;
   private slideId: string;
   private swapped = false;
+  private placedFrom: { deckDisplayId: number | null; primaryId: number | null } | null = null;
   // One display: which of the two views fills it.
   private singleView: 'audience' | 'presenter' = 'audience';
   private presenterHidden = false;
@@ -312,16 +313,22 @@ export class Show {
 
   // What the show's placement depends on, so a display menu opened from any
   // deck window sees the same roles as the running show.
+  // Uses the deck display from the last placement: moving the deck window
+  // during the show does not move the show.
   layoutBasis() {
+    return { ...(this.placedFrom ?? this.currentBasis()), swapped: this.swapped };
+  }
+
+  private currentBasis() {
     const deckBounds = this.host.deckWindow.isDestroyed() ? null : this.host.deckWindow.getBounds();
     return {
       deckDisplayId: deckBounds ? screen.getDisplayMatching(deckBounds).id : null,
       primaryId: screen.getPrimaryDisplay().id,
-      swapped: this.swapped,
     };
   }
 
   private applyLayout(visible: boolean) {
+    this.placedFrom = this.currentBasis();
     const layout = computeLayout(displays(), { ...this.layoutBasis(), choice: displayChoice() });
     if (!layout) return;
     if (layout.kind === 'dual') {
