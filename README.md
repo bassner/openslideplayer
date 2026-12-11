@@ -32,7 +32,7 @@ Any of these works:
 - In Finder: right-click the zip or folder → **Open With → OpenSlidePlayer**. OSP is never made the default app for zips.
 - Click a deck in the **Recent decks** list of the welcome window.
 
-The first time you open a deck, OSP asks once whether you trust it: a deck is a small program.
+The first time you open a deck, OSP asks once whether you trust it: a deck is a small program. The answer belongs to the zip file or folder: when it changes, or you open it again, OSP does not ask again.
 
 What OSP fixes for you:
 

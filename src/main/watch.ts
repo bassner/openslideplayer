@@ -1,4 +1,4 @@
-import { type FSWatcher, statSync, watch } from 'node:fs';
+import { type Dirent, type FSWatcher, readdirSync, statSync, watch } from 'node:fs';
 import path from 'node:path';
 import { isJunkName, isJunkPath, ROOT_CACHE_DIRS } from './junk';
 
@@ -15,9 +15,19 @@ export function watchSource(source: string, kind: 'zip' | 'folder', changed: () 
   let watcher: FSWatcher | null = null;
   try {
     if (kind === 'folder') {
+      // macOS also delivers events from just before the watch started: only a
+      // real difference to the files seen at the start counts.
+      let seen = folderSignature(source);
+      const check = () => {
+        const now = folderSignature(source);
+        if (now === seen) return;
+        seen = now;
+        changed();
+      };
       watcher = watch(source, { recursive: true }, (_event, file) => {
         if (file && !countsForFolder(String(file))) return;
-        bump();
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(check, quietMs);
       });
     } else {
       // Zip tools often replace the file, so watch its folder. macOS does not
@@ -58,4 +68,25 @@ function signature(file: string): string {
   } catch {
     return 'gone';
   }
+}
+
+// Every file OSP would copy, with its size and modification time.
+function folderSignature(root: string): string {
+  const parts: string[] = [];
+  const walk = (rel: string) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(path.join(root, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const relPath = rel ? `${rel}/${e.name}` : e.name;
+      if (!countsForFolder(relPath.split('/').join(path.sep))) continue;
+      if (e.isDirectory()) walk(relPath);
+      else parts.push(`${relPath}:${signature(path.join(root, relPath))}`);
+    }
+  };
+  walk('');
+  return parts.sort().join('\n');
 }

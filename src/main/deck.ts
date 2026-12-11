@@ -16,7 +16,7 @@ import { applyContentPolicy, contentWebPreferences, deckSession } from './securi
 import { coreBinFor, DeckServer } from './server';
 import { startAction } from './keys';
 import { Show } from './show';
-import { codeFingerprint, presentationTitle, trustDetail } from './trust';
+import { presentationTitle, trustDetail } from './trust';
 import { focus, homeWorkArea, reveal, showDisplays } from './test-env';
 
 const TOOLBAR_HEIGHT = 52;
@@ -113,8 +113,6 @@ export class DeckSession {
   private changedDuringShow: 'folder' | 'zip' | null = null;
   // Kept across Update, so the new copy opens on the same page.
   private carryPath: string | null = null;
-  // Update of a deck the person already trusted: the code fingerprint of that copy.
-  private carryTrust: string | null = null;
 
   constructor(private readonly ctx: AppContext) {
     const work = homeWorkArea();
@@ -370,8 +368,6 @@ export class DeckSession {
       if (zipKey && roots.length === 1) await cache.setAlias(zipKey, id);
       if (!live()) return null;
       if (!cache.isReady(id)) {
-        // Before OSP changes anything in the copy (package.json, lockfiles).
-        const codeHash = codeFingerprint(root);
         await cache.adopt(root, id);
         const name = workspaceName(cache.workspaceDir(id), baseName);
         const old = cache.readMeta(id);
@@ -381,9 +377,7 @@ export class DeckSession {
           source: input,
           createdAt: old?.createdAt ?? Date.now(),
           lastOpened: Date.now(),
-          // Same code as the trusted copy it updates: only slides, assets or themes changed.
-          trusted: old?.trusted || (codeHash !== null && codeHash === this.carryTrust),
-          codeHash,
+          trusted: old?.trusted ?? false,
           port: old?.port,
           notices: [],
         });
@@ -393,7 +387,6 @@ export class DeckSession {
       }
       return id;
     } finally {
-      this.carryTrust = null;
       await fs.rm(staging, { recursive: true, force: true });
     }
   }
@@ -407,6 +400,11 @@ export class DeckSession {
     const workspace = cache.workspaceDir(id);
     this.workspace = workspace;
 
+    // Trust belongs to the zip file or folder: a changed or reopened original is never asked about again.
+    if (!meta.trusted && (await cache.list()).some((m) => m.id !== id && m.trusted && m.source === meta?.source)) {
+      meta = (await cache.updateMeta(id, { trusted: true })) as DeckMeta;
+      this.log('Trusted before: same zip file or folder.\n');
+    }
     if (!meta.trusted) {
       const { response } = await dialog.showMessageBox(this.window, {
         type: 'warning',
@@ -564,8 +562,6 @@ export class DeckSession {
     const source = this.source;
     if (!source) return;
     this.carryPath = this.route.path !== '/' ? this.route.path : null;
-    const meta = this.deckId ? this.ctx.cache.readMeta(this.deckId) : null;
-    this.carryTrust = meta?.trusted && meta.codeHash ? meta.codeHash : null;
     this.openPath(source);
   }
 
