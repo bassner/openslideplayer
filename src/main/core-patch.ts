@@ -24,9 +24,9 @@ const MARK = '/*osp:no-editor*/';
 //   Folders only when the deck has some (nothing can be added in OSP).
 // One that does not match a newer open-slide is skipped: that version shows
 // its sidebar as it is. To keep the code valid, a sidebar tweak matches only an
-// element that directly follows a tag (a JSX child), and `needs` checks that the
-// name it uses is still there. Each leaves its marker, so a second run changes nothing.
-const NAME_FOLDERS = /(?<![.\w])folders\b/;
+// element that directly follows a tag (a JSX child), and uses a name only where
+// open-slide's own code uses it too (`count={themesCount}`, `needs`). Each leaves its marker, so a second run changes nothing.
+const NAME_FOLDERS = /(?<![.\w])folders\.(?:map|length)\b/;
 const TWEAKS: { name: string; file: string; find: RegExp; put: string; needs?: RegExp }[] = [
   {
     name: 'notes',
@@ -49,15 +49,14 @@ const TWEAKS: { name: string; file: string; find: RegExp; put: string; needs?: R
   {
     name: 'title',
     file: 'src/app/components/sidebar/sidebar.tsx',
-    find: /(?<=>\s*)<div className="[^"]*">\s*<img\s+src=\{logo\}(?:(?!<div\b)[\s\S])*?<\/div>/,
+    find: /(?<=[^=]>\s*)<div className="[^"]*">\s*<img\s+src=\{logo\}(?:(?!<div\b)[\s\S])*?<\/div>/,
     put: '{null/*osp:player:title*/}',
   },
   {
     name: 'themes',
     file: 'src/app/components/sidebar/sidebar.tsx',
-    find: /(?<=>\s*)<FolderItem\s+row=\{\{ kind: 'themes' \}\}[^<]*?\/>/,
+    find: /(?<=[^=]>\s*)<FolderItem\s+row=\{\{ kind: 'themes' \}\}[^<]*?\bcount=\{themesCount\}[^<]*?\/>/,
     put: '{themesCount > 0 /*osp:player:themes*/ && ($&)}',
-    needs: /\bthemesCount\b/,
   },
   {
     name: 'folders',
@@ -69,7 +68,7 @@ const TWEAKS: { name: string; file: string; find: RegExp; put: string; needs?: R
   {
     name: 'draft',
     file: 'src/app/components/sidebar/sidebar.tsx',
-    find: /(?<=>\s*)<FolderItem\s+row=\{\{ kind: 'draft' \}\}[^<]*?\/>/,
+    find: /(?<=[^=]>\s*)<FolderItem\s+row=\{\{ kind: 'draft' \}\}[^<]*?\/>/,
     put: '{folders.length > 0 /*osp:player:draft*/ && ($&)}',
     needs: NAME_FOLDERS,
   },
@@ -113,7 +112,7 @@ export function patchCore(coreDir: string): PatchResult {
   let tweaks = 0;
   const left: string[] = [];
   // The drawer comes back only where it ends up read-only: one text field,
-  // marked read-only, and nothing left that takes typing.
+  // marked read-only, and nothing left that takes typing or sets the text.
   const drawerFile = 'src/app/components/notes-drawer.tsx';
   const drawer = (() => {
     try {
@@ -125,7 +124,7 @@ export function patchCore(coreDir: string): PatchResult {
   const readOnly =
     drawer.includes('/*osp:player:notes-read-only*/') &&
     (drawer.match(/<(textarea|input)\b/g) ?? []).length === 1 &&
-    !/\b(onChange|onInput|contentEditable)\b/.test(drawer);
+    !/\b(onChange|onInput|contentEditable)\b|\bsetValue\s*\(/.test(drawer);
   const skip = new Set(readOnly ? [] : ['notes']);
   for (const rel of [...sourceFiles(coreDir, 'src/app'), 'dist/index.js']) {
     if (KEEP.has(rel)) continue;

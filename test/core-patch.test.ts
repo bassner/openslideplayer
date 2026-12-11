@@ -48,7 +48,7 @@ describe('open-slide editor patch', () => {
       'app/routes/slide.tsx': '{import.meta.env.DEV && (\n  <NotesDrawer slideId={slideId} />\n)}\n{import.meta.env.DEV && <Agent />}\n',
       'app/components/notes-drawer.tsx': drawer,
       'app/components/sidebar/sidebar.tsx': [
-        'const { folders, themesCount } = props;',
+        'const shown = folders.length;',
         '<aside>',
         '<div className="flex items-center gap-2.5 px-4">',
         '  <img\n    src={logo}\n    alt=""\n  />',
@@ -94,6 +94,13 @@ describe('open-slide editor patch', () => {
     writeFileSync(path.join(two, 'dist/index.js'), 'x;\n');
     patchCore(two);
     expect(readFileSync(path.join(two, 'src/app/routes/slide.tsx'), 'utf8')).toContain('{false/*osp:no-editor*/ && (\n  <NotesDrawer');
+
+    // Also when a key handler still sets the text (Tab to indent).
+    const tab = fakeCore({ ...files, 'app/components/notes-drawer.tsx': drawer.replace('/>', "onKeyDown={() => setValue(value + '  ')}\n/>") });
+    mkdirSync(path.join(tab, 'dist'));
+    writeFileSync(path.join(tab, 'dist/index.js'), 'x;\n');
+    patchCore(tab);
+    expect(readFileSync(path.join(tab, 'src/app/routes/slide.tsx'), 'utf8')).toContain('{false/*osp:no-editor*/ && (\n  <NotesDrawer');
   });
 
   it('player tweaks skip sidebar code they cannot change safely', () => {
@@ -111,6 +118,13 @@ describe('open-slide editor patch', () => {
     // The count has another name now: the check would throw a ReferenceError.
     const renamed = `<div>\n${themes.replace('themesCount', 'themeCount')}\n</div>`;
     expect(sidebar(renamed)).toBe(renamed);
+    // An arrow function body: wrapping would turn it into a block without return.
+    const arrow = `<div>\n{() =>\n  ${themes}}\n</div>`;
+    expect(sidebar(arrow)).toBe(arrow);
+    // The folders list has another local name: the checks would throw a ReferenceError.
+    const draft = "<div>\n<FolderItem\n  row={{ kind: 'draft' }}\n/>\n</div>";
+    expect(sidebar(`const { folders: list } = props;\n${draft}\n{list.map((f) => f.id)}`)).not.toContain('osp:player');
+    expect(sidebar(`const n = folders.length;\n${draft}`)).toContain('{folders.length > 0 /*osp:player:draft*/');
     // A prop that holds an element: the match would end inside it.
     const nested = `<div>\n<FolderItem\n  row={{ kind: 'themes' }}\n  count={themesCount}\n  icon={<Palette />}\n/>\n</div>`;
     expect(sidebar(nested)).toBe(nested);
