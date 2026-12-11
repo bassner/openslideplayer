@@ -1,7 +1,7 @@
 {
   "name": "openslideplayer",
   "productName": "OpenSlidePlayer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Open any open-slide deck like a normal Mac app and present it like Keynote.",
   "license": "AGPL-3.0-only",

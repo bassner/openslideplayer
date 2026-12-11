@@ -237,7 +237,9 @@ if git -C "$work/tap" ls-files --error-unmatch Casks/openslideplayer.rb >/dev/nu
   echo "release: the cask already offers $version"
 else
   git -C "$work/tap" add Casks/openslideplayer.rb
-  git -C "$work/tap" commit --quiet -m "Update OpenSlidePlayer to $version"
+  # Same author as the OSP repo (its local user.email), unsigned like its commits.
+  git -C "$work/tap" -c user.email="$(git config user.email)" -c commit.gpgsign=false \
+    commit --quiet -m "Update OpenSlidePlayer to $version"
   git -C "$work/tap" push --quiet origin HEAD
   echo "release: cask updated in $tap"
 fi
