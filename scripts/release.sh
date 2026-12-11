@@ -85,6 +85,10 @@ if [[ -f "$out/SHA256SUMS" && "$(cat "$out/build-key" 2>/dev/null)" == "$source_
 else
   rm -rf "$out"
   npm ci
+  # allowScripts lets only esbuild run install scripts, so npm ci leaves the
+  # Electron binary out. Fetch it once here: parallel test workers that load
+  # electron would each start the download and collide.
+  node node_modules/electron/install.js
   npm test
   npm run fetch-node
   npm run build
