@@ -17,6 +17,8 @@ export function watchSource(
 ): () => void {
   let timer: NodeJS.Timeout | null = null;
   let seen = baseline ?? sourceSignature(source, kind);
+  // The zip as last seen in an event, apart from `seen` (as last reported).
+  let observed = sourceSignature(source, kind);
   const check = () => {
     const now = sourceSignature(source, kind);
     if (now === seen) return;
@@ -41,7 +43,10 @@ export function watchSource(
           // zip itself differs restart the wait (a busy Downloads folder would
           // otherwise keep postponing it).
           watch(path.dirname(source), () => {
-            if (sourceSignature(source, kind) !== seen) later();
+            const now = sourceSignature(source, kind);
+            if (now === observed) return;
+            observed = now;
+            later();
           });
     watcher.on('error', () => stop());
     if (baseline !== undefined) later();

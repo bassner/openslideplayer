@@ -62,7 +62,13 @@ describe('watchSource', () => {
     expect(calls).toBe(0);
     writeFileSync(path.join(dir, 'deck.zip.tmp'), 'new');
     renameSync(path.join(dir, 'deck.zip.tmp'), zip);
-    await sleep(600);
+    // Busy neighbours right after the change do not postpone the report.
+    for (let i = 0; i < 4; i++) {
+      await sleep(100);
+      writeFileSync(path.join(dir, 'other.txt'), String(i));
+    }
+    // Reported 200 ms after the zip changed, not 200 ms after the last neighbour.
+    await sleep(120);
     expect(calls).toBe(1);
     stop();
   });
