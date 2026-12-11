@@ -17,8 +17,75 @@ const PROD = /import\.meta\.env\.PROD\b/g;
 // Left in the code so a second run finds nothing to change and the result can be counted.
 const MARK = '/*osp:no-editor*/';
 
-// `changed`: files written by this run.
-export type PatchResult = { switches: number; changed: number; left: string[] };
+// Player tweaks, plain text replacements in open-slide's app code:
+// - the notes drawer under the slide comes back, read-only: without typing
+//   nothing is ever saved (use-notes.ts only writes changed text);
+// - the sidebar drops open-slide's title and version, and shows Themes and
+//   Folders only when the deck has some (nothing can be added in OSP).
+// One that does not match a newer open-slide is skipped: that version shows
+// its sidebar as it is. Each leaves its marker, so a second run changes nothing.
+const TWEAKS: { name: string; file: string; find: RegExp; put: string }[] = [
+  {
+    name: 'notes',
+    file: 'src/app/routes/slide.tsx',
+    find: /(?:import\.meta\.env\.DEV|false\/\*osp:no-editor\*\/)(\s*&&\s*\(\s*<NotesDrawer\b)/,
+    put: 'true/*osp:player:notes*/$1',
+  },
+  {
+    name: 'notes-read-only',
+    file: 'src/app/components/notes-drawer.tsx',
+    find: /onChange=\{\(e\) => setValue\(e\.target\.value\)\}/,
+    put: 'readOnly /*osp:player:notes-read-only*/',
+  },
+  {
+    name: 'notes-placeholder',
+    file: 'src/app/components/notes-drawer.tsx',
+    find: /placeholder=\{t\.notesDrawer\.placeholder\}/,
+    put: '/*osp:player:notes-placeholder*/',
+  },
+  {
+    name: 'title',
+    file: 'src/app/components/sidebar/sidebar.tsx',
+    find: /<div className="[^"]*">\s*<img\s+src=\{logo\}[\s\S]*?<\/div>/,
+    put: '{null/*osp:player:title*/}',
+  },
+  {
+    name: 'themes',
+    file: 'src/app/components/sidebar/sidebar.tsx',
+    find: /<FolderItem\s+row=\{\{ kind: 'themes' \}\}[\s\S]*?\/>/,
+    put: '{themesCount > 0 /*osp:player:themes*/ && ($&)}',
+  },
+  {
+    name: 'folders',
+    file: 'src/app/components/sidebar/sidebar.tsx',
+    find: /<div(?=\s+className="[^"]*">\s*<span className="eyebrow">\{t\.home\.folders\})/,
+    put: '<div hidden={folders.length === 0 /*osp:player:folders*/}',
+  },
+  {
+    name: 'draft',
+    file: 'src/app/components/sidebar/sidebar.tsx',
+    find: /<FolderItem\s+row=\{\{ kind: 'draft' \}\}[\s\S]*?\/>/,
+    put: '{folders.length > 0 /*osp:player:draft*/ && ($&)}',
+  },
+  {
+    name: 'version',
+    file: 'src/app/components/sidebar/sidebar-footer.tsx',
+    find: /const label = `v\$\{config\.version\}`;/,
+    put: "const label = '' /*osp:player:version*/;",
+  },
+];
+
+function tweak(rel: string, text: string, skip: Set<string>): string {
+  let out = text;
+  for (const t of TWEAKS) {
+    if (t.file !== rel || skip.has(t.name) || out.includes(`/*osp:player:${t.name}*/`)) continue;
+    out = out.replace(t.find, t.put);
+  }
+  return out;
+}
+
+// `changed`: files written by this run. `tweaks`: player tweaks in place.
+export type PatchResult = { switches: number; changed: number; left: string[]; tweaks: number };
 
 function sourceFiles(dir: string, rel = ''): string[] {
   const out: string[] = [];
@@ -36,21 +103,33 @@ function sourceFiles(dir: string, rel = ''): string[] {
 export function patchCore(coreDir: string): PatchResult {
   let switches = 0;
   let changed = 0;
+  let tweaks = 0;
   const left: string[] = [];
+  // The drawer comes back only where it can be made read-only.
+  const readOnly = TWEAKS.find((t) => t.name === 'notes-read-only') as (typeof TWEAKS)[number];
+  const drawer = (() => {
+    try {
+      return readFileSync(path.join(coreDir, readOnly.file), 'utf8');
+    } catch {
+      return '';
+    }
+  })();
+  const skip = new Set(drawer.includes('/*osp:player:notes-read-only*/') || readOnly.find.test(drawer) ? [] : ['notes']);
   for (const rel of [...sourceFiles(coreDir, 'src/app'), 'dist/index.js']) {
     if (KEEP.has(rel)) continue;
     const file = path.join(coreDir, rel);
     const before = readFileSync(file, 'utf8');
-    const after = before.replace(DEV, `false${MARK}`).replace(PROD, `true${MARK}`);
+    const after = tweak(rel, before, skip).replace(DEV, `false${MARK}`).replace(PROD, `true${MARK}`);
     if (after !== before) {
       writeNew(file, after);
       changed++;
     }
     switches += after.split(MARK).length - 1;
+    tweaks += after.split('/*osp:player:').length - 1;
     if (/import\.meta\.env\.(DEV|PROD)\b/.test(after)) left.push(rel);
   }
   changed += rootBase(coreDir);
-  return { switches, changed, left };
+  return { switches, changed, left, tweaks };
 }
 
 // open-slide before 2.4.0 serves the deck under the config's deploy path

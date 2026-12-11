@@ -19,7 +19,8 @@ const { patchCore } = await import(
   `data:text/javascript,${encodeURIComponent(transformSync(source, { loader: 'ts', format: 'esm' }).code)}`
 );
 
-const EXPECTED = { version: '2.6.0', switches: 50 };
+// switches: editor checks set to build values; tweaks: player tweaks (core-patch.ts TWEAKS).
+const EXPECTED = { version: '2.6.0', switches: 49, tweaks: 8 };
 
 export function patchBundledCore(root) {
   const coreDir = path.join(root, 'node_modules', '@open-slide', 'core');
@@ -30,9 +31,9 @@ export function patchBundledCore(root) {
     );
   }
   const result = patchCore(coreDir);
-  if (result.switches !== EXPECTED.switches || result.left.length > 0) {
+  if (result.switches !== EXPECTED.switches || result.tweaks !== EXPECTED.tweaks || result.left.length > 0) {
     throw new Error(
-      `Editor patch for @open-slide/core ${version}: ${result.switches} checks patched (expected ${EXPECTED.switches}), still reading dev mode: ${result.left.join(', ') || 'none'}.`,
+      `Editor patch for @open-slide/core ${version}: ${result.switches} checks patched (expected ${EXPECTED.switches}), ${result.tweaks} player tweaks (expected ${EXPECTED.tweaks}), still reading dev mode: ${result.left.join(', ') || 'none'}.`,
     );
   }
   return result;

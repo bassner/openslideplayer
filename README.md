@@ -123,7 +123,7 @@ An open-slide workspace can hold several presentations (`slides/<name>/`).
 
 ## Known limits
 
-- OSP only presents. open-slide's editor, comments, design panel and agent panel are switched off, and OSP blocks every change to the deck. To change a deck, edit the original and choose **Update** in the bar that appears.
+- OSP only presents. open-slide's editor, comments, design panel and agent panel are switched off, and OSP blocks every change to the deck. Notes show below the slide but cannot be edited. To change a deck, edit the original and choose **Update** in the bar that appears.
 - A deck from the recent list opens as it was when you last opened the original; OSP watches for changes only while it is open. After changing the original while the deck was closed, open the original again (drop it on the app or use **File → Open…**).
 - Decks that import extra packages need the internet the first time they are opened.
 - During a show, keys always go to the slides, also when a slide embeds another page (a live demo, a video player). Typing into a text field inside such an embedded page does not work during a show.

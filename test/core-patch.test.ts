@@ -30,8 +30,8 @@ describe('open-slide editor patch', () => {
     });
     mkdirSync(path.join(core, 'dist'));
     writeFileSync(path.join(core, 'dist/index.js'), 'const drop = import.meta.env.DEV ? on : {};\n');
-    expect(patchCore(core)).toEqual({ switches: 3, changed: 2, left: [] });
-    expect(patchCore(core)).toEqual({ switches: 3, changed: 0, left: [] });
+    expect(patchCore(core)).toEqual({ switches: 3, changed: 2, left: [], tweaks: 0 });
+    expect(patchCore(core)).toEqual({ switches: 3, changed: 0, left: [], tweaks: 0 });
     expect(readFileSync(path.join(core, 'dist/index.js'), 'utf8')).toContain('false/*osp:no-editor*/ ? on');
     const slide = readFileSync(path.join(core, 'src/app/routes/slide.tsx'), 'utf8');
     expect(slide).toContain('if (false/*osp:no-editor*/) edit();');
@@ -40,6 +40,49 @@ describe('open-slide editor patch', () => {
     expect(readFileSync(path.join(core, 'src/app/lib/slide-errors.ts'), 'utf8')).toContain('import.meta.env.DEV');
     expect(readFileSync(path.join(core, 'src/app/lib/x.test.ts'), 'utf8')).toContain('import.meta.env.DEV');
     expect(readFileSync(path.join(core, 'src/vite/server.ts'), 'utf8')).toContain('import.meta.env.DEV');
+  });
+
+  it('player tweaks: read-only notes drawer, no title or version, Themes and Folders only when there are some', () => {
+    const drawer = '<textarea\n  value={value}\n  onChange={(e) => setValue(e.target.value)}\n  placeholder={t.notesDrawer.placeholder}\n/>\n';
+    const files = {
+      'app/routes/slide.tsx': '{import.meta.env.DEV && (\n  <NotesDrawer slideId={slideId} />\n)}\n{import.meta.env.DEV && <Agent />}\n',
+      'app/components/notes-drawer.tsx': drawer,
+      'app/components/sidebar/sidebar.tsx': [
+        '<div className="flex items-center gap-2.5 px-4">',
+        '  <img\n    src={logo}\n    alt=""\n  />',
+        '  <h1>{t.home.appTitle}</h1>',
+        '</div>',
+        "<FolderItem\n  row={{ kind: 'themes' }}\n  count={themesCount}\n  onDropSlide={() => {}}\n/>",
+        '<div className="mt-5 flex h-6">',
+        '  <span className="eyebrow">{t.home.folders}</span>',
+        '</div>',
+        "<FolderItem\n  row={{ kind: 'draft' }}\n  onDropSlide={onDropToDraft}\n/>",
+      ].join('\n'),
+      'app/components/sidebar/sidebar-footer.tsx': 'const label = `v${config.version}`;\n',
+    };
+    const core = fakeCore(files);
+    mkdirSync(path.join(core, 'dist'));
+    writeFileSync(path.join(core, 'dist/index.js'), 'x;\n');
+    expect(patchCore(core)).toMatchObject({ switches: 1, left: [], tweaks: 8 });
+    expect(patchCore(core)).toMatchObject({ switches: 1, changed: 0, tweaks: 8 });
+    const read = (rel: string) => readFileSync(path.join(core, 'src', rel), 'utf8');
+    expect(read('app/routes/slide.tsx')).toContain('{true/*osp:player:notes*/ && (\n  <NotesDrawer');
+    expect(read('app/routes/slide.tsx')).toContain('{false/*osp:no-editor*/ && <Agent />}');
+    expect(read('app/components/notes-drawer.tsx')).toContain('readOnly');
+    expect(read('app/components/notes-drawer.tsx')).not.toMatch(/onChange|placeholder=/);
+    const sidebar = read('app/components/sidebar/sidebar.tsx');
+    expect(sidebar).not.toContain('appTitle');
+    expect(sidebar).toContain("{themesCount > 0 /*osp:player:themes*/ && (<FolderItem\n  row={{ kind: 'themes' }}");
+    expect(sidebar).toContain('<div hidden={folders.length === 0 /*osp:player:folders*/} className="mt-5');
+    expect(sidebar).toContain("{folders.length > 0 /*osp:player:draft*/ && (<FolderItem\n  row={{ kind: 'draft' }}");
+    expect(read('app/components/sidebar/sidebar-footer.tsx')).toContain("const label = ''");
+
+    // A notes drawer that cannot be made read-only stays off.
+    const other = fakeCore({ ...files, 'app/components/notes-drawer.tsx': '<textarea onInput={edit} />\n' });
+    mkdirSync(path.join(other, 'dist'));
+    writeFileSync(path.join(other, 'dist/index.js'), 'x;\n');
+    expect(patchCore(other)).toMatchObject({ switches: 2, tweaks: 5 });
+    expect(readFileSync(path.join(other, 'src/app/routes/slide.tsx'), 'utf8')).toContain('{false/*osp:no-editor*/ && (\n  <NotesDrawer');
   });
 
   it('leaves hard-linked copies alone (pnpm store)', () => {
