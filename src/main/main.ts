@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, type MenuItemConstructorOptions, screen, shell } from 'electron';
 import { DeckCache } from './cache';
@@ -8,7 +9,20 @@ import { killAllRuns } from './run';
 import { clearDeckSession } from './security';
 import type { Show } from './show';
 import { homeWorkArea, reveal, TEST } from './test-env';
-import { checkNow, installAndRestart, showEnded, startUpdater, updateReady, updatesEnabled } from './updater';
+import {
+  checkNow,
+  downloadUpdate,
+  installAndRestart,
+  openReleasePage,
+  postponeUpdate,
+  retryUpdate,
+  setUpdateStateForTest,
+  startUpdater,
+  updateReady,
+  updateMenuState,
+  updateState,
+  updatesEnabled,
+} from './updater';
 
 app.setName('OpenSlidePlayer');
 // The license notices AGPL section 5(d) asks for, in the About window.
@@ -52,7 +66,6 @@ const ctx: AppContext = {
     activeShow = show;
     refreshMenu();
     welcome?.webContents.send('osp:update-changed');
-    if (!show) showEnded();
   },
 };
 
@@ -133,12 +146,22 @@ function focusedSession(): DeckSession | null {
   return owner ?? null;
 }
 
+// For the recent list: "Zip file" or "Folder", and where it is ("~/Talks").
+function whereFrom(source: string): { kind: string; folder: string } {
+  const home = os.homedir();
+  const parent = path.dirname(source);
+  return {
+    kind: source.toLowerCase().endsWith('.zip') ? 'Zip file' : 'Folder',
+    folder: parent === home ? '~' : parent.startsWith(`${home}/`) ? `~${parent.slice(home.length)}` : parent,
+  };
+}
+
 async function recentDecks() {
   const list = await cache.list();
   return list
     .filter((m) => m.prepared)
     .slice(0, 12)
-    .map((m) => ({ id: m.id, name: m.name, lastOpened: m.lastOpened, source: m.source }));
+    .map((m) => ({ id: m.id, name: m.name, lastOpened: m.lastOpened, source: m.source, ...whereFrom(m.source) }));
 }
 
 function anchorArg(arg: unknown): { x: number; y: number } | undefined {
@@ -177,7 +200,17 @@ ipcMain.handle('osp:shell', async (e, action: string, arg: unknown) => {
     case 'recent':
       return recentDecks();
     case 'update':
-      return { ready: updateReady(), showRunning: activeShow !== null };
+      return { state: updateState(), version: app.getVersion(), showRunning: activeShow !== null };
+    case 'download-update':
+      return downloadUpdate();
+    case 'postpone-update':
+      return postponeUpdate();
+    case 'retry-update':
+      return retryUpdate();
+    case 'check-updates':
+      return checkNow();
+    case 'open-release-page':
+      return openReleasePage();
     case 'restart-to-update':
       return restartToUpdate();
     case 'reveal-source':
@@ -220,6 +253,33 @@ function licensesPath(file: string, devFile = file) {
   return app.isPackaged ? path.join(process.resourcesPath, file) : assetPath(devFile);
 }
 
+// One item that follows the update state; the details show in the welcome window.
+function updateMenu(showRunning: boolean): MenuItemConstructorOptions[] {
+  if (!updatesEnabled()) return [];
+  const state = updateMenuState();
+  const toWelcome = () => {
+    checkNow();
+    showWelcome();
+  };
+  switch (state.kind) {
+    case 'available':
+      return [{ label: `Update to ${state.version}…`, enabled: !showRunning, click: toWelcome }];
+    case 'downloading':
+      return [{ label: `Downloading Update… ${state.percent} %`, enabled: false }];
+    case 'verifying':
+      return [{ label: 'Checking the Update…', enabled: false }];
+    case 'ready':
+      return [{ label: `Restart to Update to ${state.version}`, enabled: !showRunning, click: () => void restartToUpdate() }];
+    case 'checking':
+      return [{ label: 'Check for Updates…', enabled: false }];
+    case 'failed':
+      if (state.version) return [{ label: `Update to ${state.version}…`, enabled: !showRunning, click: toWelcome }];
+      return [{ label: 'Check for Updates…', enabled: !showRunning, click: toWelcome }];
+    default:
+      return [{ label: 'Check for Updates…', enabled: !showRunning, click: toWelcome }];
+  }
+}
+
 function refreshMenu() {
   const showRunning = activeShow !== null;
   const template: MenuItemConstructorOptions[] = [
@@ -227,10 +287,7 @@ function refreshMenu() {
       role: 'appMenu',
       submenu: [
         { role: 'about' },
-        ...(updatesEnabled() ? [{ label: 'Check for Updates…', enabled: !showRunning, click: () => checkNow() }] : []),
-        ...(updateReady()
-          ? [{ label: `Restart to Update to ${updateReady()}`, enabled: !showRunning, click: () => restartToUpdate() }]
-          : []),
+        ...updateMenu(showRunning),
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -301,6 +358,7 @@ if (TEST) {
     cache,
     open: (p: string) => openPath(p),
     openCached: (id: string) => openCached(id),
+    setUpdateState: setUpdateStateForTest,
   };
 }
 

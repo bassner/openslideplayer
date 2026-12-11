@@ -21,7 +21,7 @@ Apple Silicon Macs with macOS 13.5 or later.
 
 ### Updates
 
-OSP checks for a new release 2 minutes after it starts and then every 6 hours (one request to GitHub). It downloads the update in the background and checks it: the download must match the SHA-512 in the release, and macOS checks that the new app is signed by the same developer. Then **OpenSlidePlayer → Restart to Update** appears (also in the welcome window). It is not available during a show. If you do not restart, the update installs the next time you quit OSP. **OpenSlidePlayer → Check for Updates…** checks at once. Homebrew leaves updates to the app.
+OSP checks for a new release 2 minutes after it starts and then every 6 hours (one request to GitHub). When there is one, the welcome window shows it with its size and a link to what is new, and the menu shows **OpenSlidePlayer → Update to …**. Nothing is downloaded until you choose **Download and Install**; **Later** hides that version until you check again. The welcome window shows the download progress, then OSP checks the update: the download must match the SHA-512 in the release, and macOS checks that the new app is signed by the same developer. Then choose **Restart Now** (or **OpenSlidePlayer → Restart to Update**); if you do not restart, the update installs the next time you quit OSP. Updating is not available during a show. **OpenSlidePlayer → Check for Updates…** checks at once and shows the answer in the welcome window. Homebrew leaves updates to the app.
 
 ## Open a deck
 

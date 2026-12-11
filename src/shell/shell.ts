@@ -15,8 +15,14 @@ type ShellState = {
   showError: string | null;
   displays: number;
 };
-type Recent = { id: string; name: string; lastOpened: number; source: string };
-type Update = { ready: string | null; showRunning: boolean };
+type Recent = { id: string; name: string; lastOpened: number; source: string; kind: string; folder: string };
+type UpdateState =
+  | { kind: 'none' | 'checking' | 'upToDate' }
+  | { kind: 'available'; version: string; size: number | null; canInstall: boolean }
+  | { kind: 'downloading'; version: string; percent: number; transferred: number; total: number }
+  | { kind: 'verifying' | 'ready'; version: string }
+  | { kind: 'failed'; version: string | null; reason: string };
+type Update = { state: UpdateState; version: string; showRunning: boolean };
 type Anchor = { x: number; y: number };
 
 declare global {
@@ -38,9 +44,8 @@ const ICONS = {
   stop: '<svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>',
   folder:
     '<svg viewBox="0 0 16 16"><path d="M1.75 3.5c0-.7.55-1.25 1.25-1.25h3.1l1.6 1.6h5.3c.7 0 1.25.55 1.25 1.25v6.9c0 .7-.55 1.25-1.25 1.25H3c-.7 0-1.25-.55-1.25-1.25Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
-  drop: '<svg class="big" viewBox="0 0 32 32"><path d="M16 4v16m0 0-6-6m6 6 6-6M5 21v3.5A3.5 3.5 0 0 0 8.5 28h15a3.5 3.5 0 0 0 3.5-3.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   flame:
-    '<svg class="big flame" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="osp-flame" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#e0330f"/><stop offset="0.55" stop-color="#f06a1d"/><stop offset="1" stop-color="#ffb02e"/></linearGradient></defs><path fill="url(#osp-flame)" d="M16 3c1.2 4.2 5.6 6.6 7.4 10.6 1.9 4.3.6 9.6-3.4 12.1-1.2.8-2.6 1.3-4 1.3-4.9 0-8.9-3.8-8.9-8.6 0-3 1.4-5.2 3.2-7.2.3 2.1 1.2 3.6 2.6 4.4C12.6 11.4 13.8 6.6 16 3z"/><path class="core" fill="#ffd66b" d="M16.2 16.5c2 1.9 3.6 3.6 3.6 6.1 0 2.3-1.8 4.1-4 4.1s-3.9-1.7-3.9-3.9c0-1.6.8-2.8 2-3.9.2 1 .7 1.7 1.4 2 .1-1.6.3-3 .9-4.4z"/></svg>',
+    '<svg class="flame" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="osp-flame" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#e0330f"/><stop offset="0.55" stop-color="#f06a1d"/><stop offset="1" stop-color="#ffb02e"/></linearGradient></defs><path fill="url(#osp-flame)" d="M16 3c1.2 4.2 5.6 6.6 7.4 10.6 1.9 4.3.6 9.6-3.4 12.1-1.2.8-2.6 1.3-4 1.3-4.9 0-8.9-3.8-8.9-8.6 0-3 1.4-5.2 3.2-7.2.3 2.1 1.2 3.6 2.6 4.4C12.6 11.4 13.8 6.6 16 3z"/><path class="core" fill="#ffd66b" d="M16.2 16.5c2 1.9 3.6 3.6 3.6 6.1 0 2.3-1.8 4.1-4 4.1s-3.9-1.7-3.9-3.9c0-1.6.8-2.8 2-3.9.2 1 .7 1.7 1.4 2 .1-1.6.3-3 .9-4.4z"/></svg>',
   x: '<svg viewBox="0 0 12 12"><path d="m3 3 6 6M9 3 3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
   chevronDown: '<svg viewBox="0 0 10 10"><path d="m2 3.5 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   chevronRight: '<svg viewBox="0 0 10 10"><path d="m3.5 2 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -122,35 +127,118 @@ function setupDrop() {
 
 // --- welcome ---------------------------------------------------------------
 
-function renderWelcome(recent: Recent[], update: Update) {
+const MB = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+let currentUpdate: Update | null = null;
+const versionLine = h('div', { class: 'version' });
+const updateSlot = h('div', { class: 'update-slot' });
+
+function updateCard(u: Update): HTMLElement | null {
+  const s = u.state;
+  const off = u.showRunning;
+  const btn = (label: string, action: string, primary = false) =>
+    h(
+      'button',
+      {
+        class: primary ? 'btn btn-quiet strong' : 'btn btn-quiet',
+        disabled: off,
+        title: off ? 'Available after the show' : '',
+        onclick: () => void window.osp.invoke(action),
+      },
+      label,
+    );
+  const card = (title: string, body: Child[], buttons: Child[]) =>
+    h(
+      'section',
+      { class: 'update-card', 'aria-live': 'polite' },
+      h('div', { class: 'update-title' }, title),
+      ...body,
+      buttons.length ? h('div', { class: 'update-actions' }, ...buttons) : null,
+    );
+  switch (s.kind) {
+    case 'available': {
+      const whatsNew = h(
+        'button',
+        { class: 'link', onclick: () => void window.osp.invoke('open-release-page') },
+        'What’s new',
+      );
+      if (!s.canInstall) {
+        return card(
+          `Version ${s.version} is available`,
+          [h('p', {}, 'OpenSlidePlayer cannot update itself in this folder. Get the new version from the release page.')],
+          [btn('Open Release Page', 'open-release-page', true), btn('Later', 'postpone-update')],
+        );
+      }
+      return card(
+        `Version ${s.version} is available`,
+        [h('p', {}, `You have ${u.version}.`, s.size ? ` Download: ${MB(s.size)}.` : '', ' ', whatsNew)],
+        [btn('Download and Install', 'download-update', true), btn('Later', 'postpone-update')],
+      );
+    }
+    case 'downloading': {
+      const bar = h('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': s.percent });
+      // CSSOM, not a style attribute: the page's CSP allows no inline styles.
+      const fill = h('span');
+      fill.style.width = `${s.percent}%`;
+      bar.append(fill);
+      return card(
+        `Downloading version ${s.version}`,
+        [bar, h('p', { class: 'num' }, s.total ? `${MB(s.transferred)} of ${MB(s.total)}` : `${s.percent} %`)],
+        [],
+      );
+    }
+    case 'verifying':
+      return card('Checking the download…', [h('div', { class: 'progress busy' }, h('span'))], []);
+    case 'ready':
+      return card(
+        `Version ${s.version} is ready`,
+        [h('p', {}, 'It installs when you quit OpenSlidePlayer.')],
+        [btn('Restart Now', 'restart-to-update', true)],
+      );
+    case 'failed':
+      return card(
+        s.version ? `Could not update to ${s.version}` : 'Could not check for updates',
+        [h('p', { class: 'reason' }, s.reason || 'Unknown error.')],
+        s.version
+          ? [btn('Try Again', 'retry-update', true), btn('Open Release Page', 'open-release-page')]
+          : [btn('Try Again', 'check-updates', true), btn('Close', 'postpone-update')],
+      );
+    default:
+      return null;
+  }
+}
+
+function renderUpdate(u: Update) {
+  currentUpdate = u;
+  const status = u.state.kind === 'checking' ? 'Checking for updates…' : u.state.kind === 'upToDate' ? 'Up to date' : '';
+  versionLine.textContent = status ? `Version ${u.version} · ${status}` : `Version ${u.version}`;
+  updateSlot.replaceChildren(...[updateCard(u)].filter((x): x is HTMLElement => x !== null));
+}
+
+function renderWelcome(recent: Recent[]) {
   const list = recent.length
     ? h(
         'div',
         { class: 'recent', role: 'list' },
-        ...recent.map((r) => {
-          const forget = h('span', {
-            class: 'forget',
-            role: 'button',
-            title: 'Remove from list',
-            html: ICONS.x,
-            onclick: async (e: Event) => {
-              e.stopPropagation();
-              renderWelcome((await window.osp.invoke('forget-recent', r.id)) as Recent[], update);
-            },
-          });
-          return h(
-            'button',
-            {
-              class: 'recent-row',
-              role: 'listitem',
-              title: r.source,
-              onclick: () => void window.osp.invoke('open-recent', r.id),
-            },
-            h('span', { class: 'thumb' }, (r.name.trim()[0] ?? '?').toUpperCase()),
-            h('span', {}, h('div', { class: 'name' }, r.name), h('div', { class: 'meta' }, baseName(r.source))),
-            h('span', { class: 'side' }, relativeTime(r.lastOpened), forget),
-          );
-        }),
+        ...recent.map((r) =>
+          h(
+            'div',
+            { class: 'recent-row', role: 'listitem', title: r.source },
+            h(
+              'button',
+              { class: 'recent-open', onclick: () => void window.osp.invoke('open-recent', r.id) },
+              h('span', { class: 'name' }, r.name),
+              h('span', { class: 'meta' }, h('span', { class: 'kind' }, `${r.kind} ·`), h('span', { class: 'path' }, h('bdi', {}, r.folder))),
+            ),
+            h('span', { class: 'when num' }, relativeTime(r.lastOpened)),
+            h('button', {
+              class: 'forget',
+              title: 'Remove from list',
+              'aria-label': `Remove ${r.name} from list`,
+              html: ICONS.x,
+              onclick: async () => renderWelcome((await window.osp.invoke('forget-recent', r.id)) as Recent[]),
+            }),
+          ),
+        ),
       )
     : h('div', { class: 'empty' }, 'Decks you open show up here. They open again instantly, also without internet.');
 
@@ -163,65 +251,46 @@ function renderWelcome(recent: Recent[], update: Update) {
         { class: 'welcome-left drag' },
         h('div', { class: 'app-mark', html: ICONS.play }),
         h('h1', {}, 'OpenSlidePlayer'),
-        h('p', { class: 'lede' }, 'Open an open-slide deck and present it like Keynote.'),
+        versionLine,
+        updateSlot,
         h(
           'div',
-          { class: 'dropzone' },
-          h('span', { class: 'cold', html: ICONS.drop }),
-          h('div', { class: 'hint cold' }, 'Drop a deck here', h('small', {}, '.zip file or folder')),
-          // Shown while a file is dragged over the window or the pointer is over the drop zone.
-          h('span', { class: 'hot', html: ICONS.flame }),
-          h('div', { class: 'hint hot' }, 'Drop it like it’s hot', h('small', {}, '.zip file or folder')),
+          { class: 'open-area' },
           h(
             'button',
-            { class: 'btn btn-primary', onclick: () => void window.osp.invoke('open-dialog') },
+            { class: 'btn btn-open', onclick: () => void window.osp.invoke('open-dialog') },
             'Open Deck…',
             h('kbd', {}, '⌘O'),
           ),
-        ),
-        update.ready &&
           h(
             'div',
-            { class: 'update' },
-            `OpenSlidePlayer ${update.ready} is ready`,
-            h(
-              'button',
-              {
-                class: 'btn btn-quiet',
-                disabled: update.showRunning,
-                title: update.showRunning ? 'Available after the show' : '',
-                onclick: () => void window.osp.invoke('restart-to-update'),
-              },
-              'Restart to Update',
-            ),
+            { class: 'dropstrip' },
+            h('span', { class: 'cold' }, 'Or drop a .zip file or folder here'),
+            // Only while a file is dragged over the window.
+            h('span', { class: 'hot' }, h('span', { html: ICONS.flame }), 'Drop it like it’s hot'),
           ),
+        ),
       ),
       h(
         'section',
         { class: 'welcome-right drag' },
-        h('div', { class: 'section-title' }, 'Recent'),
+        h('h2', { class: 'section-title' }, 'Recent decks'),
         list,
-        h(
-          'div',
-          { class: 'shortcuts' },
-          h('span', {}, h('b', {}, '⌥⌘P'), ' play'),
-          h('span', {}, h('b', {}, 'X'), ' swap displays'),
-          h('span', {}, h('b', {}, 'B'), ' black'),
-          h('span', {}, h('b', {}, 'Esc'), ' end'),
-        ),
       ),
     ),
   );
+  if (currentUpdate) renderUpdate(currentUpdate);
 }
 
 async function welcome() {
   setupDrop();
-  const load = async () =>
-    renderWelcome((await window.osp.invoke('recent')) as Recent[], (await window.osp.invoke('update')) as Update);
-  window.osp.onRecentChanged(() => void load());
-  window.osp.onUpdateChanged(() => void load());
-  window.addEventListener('focus', () => void load());
-  await load();
+  const loadUpdate = async () => renderUpdate((await window.osp.invoke('update')) as Update);
+  const loadRecent = async () => renderWelcome((await window.osp.invoke('recent')) as Recent[]);
+  window.osp.onRecentChanged(() => void loadRecent());
+  window.osp.onUpdateChanged(() => void loadUpdate());
+  window.addEventListener('focus', () => void loadRecent());
+  await loadUpdate();
+  await loadRecent();
 }
 
 // --- deck window -----------------------------------------------------------
