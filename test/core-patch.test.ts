@@ -63,12 +63,19 @@ describe('open-slide editor patch', () => {
         '</aside>',
       ].join('\n'),
       'app/components/sidebar/sidebar-footer.tsx': 'const label = `v${config.version}`;\n',
+      'app/components/command/home-command-menu.tsx': [
+        "import { DRAFT_ID, THEMES_ID } from '../sidebar/sidebar';",
+        "import { slideIds } from '../../lib/slides';",
+        'const folderItems = [{ id: DRAFT_ID }, ...folders.map((f) => f)];',
+        "return [{ id: 'folders', items: folderItems }, { id: 'navigation', items: navigation }];",
+      ].join('\n'),
+      'app/lib/themes.ts': 'export const themes: Theme[] = raw;\n',
     };
     const core = fakeCore(files);
     mkdirSync(path.join(core, 'dist'));
     writeFileSync(path.join(core, 'dist/index.js'), 'x;\n');
-    expect(patchCore(core)).toMatchObject({ switches: 1, left: [], tweaks: 8 });
-    expect(patchCore(core)).toMatchObject({ switches: 1, changed: 0, tweaks: 8 });
+    expect(patchCore(core)).toMatchObject({ switches: 1, left: [], tweaks: 11 });
+    expect(patchCore(core)).toMatchObject({ switches: 1, changed: 0, tweaks: 11 });
     const read = (rel: string) => readFileSync(path.join(core, 'src', rel), 'utf8');
     expect(read('app/routes/slide.tsx')).toContain('{true/*osp:player:notes*/ && (\n  <NotesDrawer');
     expect(read('app/routes/slide.tsx')).toContain('{false/*osp:no-editor*/ && <Agent />}');
@@ -76,6 +83,11 @@ describe('open-slide editor patch', () => {
     expect(read('app/components/notes-drawer.tsx')).not.toMatch(/onChange|placeholder=/);
     const sidebar = read('app/components/sidebar/sidebar.tsx');
     expect(sidebar).not.toContain('appTitle');
+    expect(sidebar).toContain('<aside>\n<div aria-hidden style={{ height: 12 }} /*osp:player:title-gap*/ />');
+    const menu = read('app/components/command/home-command-menu.tsx');
+    expect(menu).toContain("import { slideIds } from '../../lib/slides';\nimport { themes as ospThemes } from '../../lib/themes';");
+    expect(menu).toContain('items: folderItems.filter((c) => c.id !== `view-${DRAFT_ID}` || folders.length > 0');
+    expect(menu).toContain('items: navigation.filter((c) => c.id !== `view-${THEMES_ID}` || ospThemes.length > 0');
     expect(sidebar).toContain("{themesCount > 0 /*osp:player:themes*/ && (<FolderItem\n  row={{ kind: 'themes' }}");
     expect(sidebar).toContain('<div hidden={folders.length === 0 /*osp:player:folders*/} className="mt-5');
     expect(sidebar).toContain("{folders.length > 0 /*osp:player:draft*/ && (<FolderItem\n  row={{ kind: 'draft' }}");
@@ -85,7 +97,7 @@ describe('open-slide editor patch', () => {
     const other = fakeCore({ ...files, 'app/components/notes-drawer.tsx': '<textarea onInput={edit} />\n' });
     mkdirSync(path.join(other, 'dist'));
     writeFileSync(path.join(other, 'dist/index.js'), 'x;\n');
-    expect(patchCore(other)).toMatchObject({ switches: 2, tweaks: 5 });
+    expect(patchCore(other)).toMatchObject({ switches: 2, tweaks: 8 });
     expect(readFileSync(path.join(other, 'src/app/routes/slide.tsx'), 'utf8')).toContain('{false/*osp:no-editor*/ && (\n  <NotesDrawer');
 
     // Also when only one of two text fields would become read-only.
@@ -128,9 +140,29 @@ describe('open-slide editor patch', () => {
     // A prop that holds an element: the match would end inside it.
     const nested = `<div>\n<FolderItem\n  row={{ kind: 'themes' }}\n  count={themesCount}\n  icon={<Palette />}\n/>\n</div>`;
     expect(sidebar(nested)).toBe(nested);
+    // What OSP 0.3.1 left of the title becomes the gap.
+    expect(sidebar('<aside>\n{null/*osp:player:title*/}\n<div>x</div>\n</aside>')).toBe(
+      '<aside>\n<div aria-hidden style={{ height: 12 }} /*osp:player:title-gap*/ />\n<div>x</div>\n</aside>',
+    );
     // The title block with a nested <div>: the match would end at the inner </div>.
     const title = '<aside>\n<div className="a">\n  <img src={logo} />\n  <div>{t.home.appTitle}</div>\n</div>\n</aside>';
     expect(sidebar(title)).toBe(title);
+  });
+
+  it('the command menu filters Themes only where it can import the theme list', () => {
+    const menu = [
+      "import { DRAFT_ID, THEMES_ID } from '../sidebar/sidebar';",
+      "import { slideIds } from '../../lib/slides';",
+      'const folderItems = [{ id: DRAFT_ID }, ...folders.map((f) => f)];',
+      "return [{ id: 'folders', items: folderItems }, { id: 'navigation', items: navigation }];",
+    ].join('\n');
+    const core = fakeCore({ 'app/components/command/home-command-menu.tsx': menu });
+    mkdirSync(path.join(core, 'dist'));
+    writeFileSync(path.join(core, 'dist/index.js'), 'x;\n');
+    expect(patchCore(core).tweaks).toBe(1);
+    const out = readFileSync(path.join(core, 'src/app/components/command/home-command-menu.tsx'), 'utf8');
+    expect(out).toContain('osp:player:menu-draft');
+    expect(out).not.toContain('ospThemes');
   });
 
   it('leaves hard-linked copies alone (pnpm store)', () => {
