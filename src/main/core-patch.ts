@@ -84,7 +84,7 @@ const TWEAKS: { name: string; file: string; find: RegExp; put: string; needs?: R
     file: 'src/app/routes/home-shell.tsx',
     find: /<div className="hidden md:block">(?=\s*<Sidebar\b)/,
     put: '<div className="hidden md:block" hidden={manifest.folders.length === 0 && themeRegistry.length === 0 /*osp:player:sidebar-hide*/}>',
-    needs: /^(?=[\s\S]*\bmanifest\.folders\b)(?=[\s\S]*import \{ themes as themeRegistry \})/,
+    needs: /^(?=[\s\S]*(?<![\w$.])manifest\.folders\b)(?=[\s\S]*import \{ themes as themeRegistry \})/,
   },
   {
     name: 'sidebar-hide-gap',
