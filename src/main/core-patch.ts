@@ -20,8 +20,9 @@ const MARK = '/*osp:no-editor*/';
 // Player tweaks, plain text replacements in open-slide's app code:
 // - the notes drawer under the slide comes back, read-only: without typing
 //   nothing is ever saved (use-notes.ts only writes changed text);
-// - the sidebar drops open-slide's title and version, and shows Themes and
-//   Folders only when the deck has some (nothing can be added in OSP); the
+// - the sidebar drops open-slide's title, search field (⌘K opens the menu) and
+//   version, and shows Themes and Folders only when the deck has some
+//   (nothing can be added in OSP); the
 //   ⌘K menu lists Draft and Themes only then too, and without either the
 //   overview has no sidebar at all (⌘K still opens the menu).
 // One that does not match a newer open-slide is skipped: that version shows
@@ -51,11 +52,18 @@ const TWEAKS: { name: string; file: string; find: RegExp; put: string; needs?: R
     put: '/*osp:player:notes-placeholder*/',
   },
   {
-    // The title block, or what OSP 0.3.1 left of it, becomes a gap above the search field.
+    // The title block, or what OSP 0.3.1 left of it, becomes a gap at the top of the sidebar.
     name: 'title-gap',
     file: 'src/app/components/sidebar/sidebar.tsx',
     find: /(?<=[^=]>\s*)(?:<div className="[^"]*">\s*<img\s+src=\{logo\}(?:(?!<div\b)[\s\S])*?<\/div>|\{null\/\*osp:player:title\*\/\})/,
-    put: '<div aria-hidden style={{ height: 12 }} /*osp:player:title-gap*/ />',
+    put: '<div aria-hidden style={{ height: 8 }} /*osp:player:title-gap*/ />',
+  },
+  {
+    // The search field only opens the ⌘K menu, which ⌘K opens anyway.
+    name: 'search',
+    file: 'src/app/components/sidebar/sidebar.tsx',
+    find: /(?<=[^=]>\s*)<div className="[^"]*">\s*<button\s+type="button"\s+onClick=\{onOpenCommandMenu\}(?:(?!<div\b)[\s\S])*?<\/button>\s*<\/div>/,
+    put: '{null/*osp:player:search*/}',
   },
   {
     name: 'themes',

@@ -20,7 +20,7 @@ const { patchCore } = await import(
 );
 
 // switches: editor checks set to build values; tweaks: player tweaks (core-patch.ts TWEAKS).
-const EXPECTED = { version: '2.6.0', switches: 49, tweaks: 13 };
+const EXPECTED = { version: '2.6.0', switches: 49, tweaks: 14 };
 
 export function patchBundledCore(root) {
   const coreDir = path.join(root, 'node_modules', '@open-slide', 'core');
