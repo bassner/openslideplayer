@@ -70,12 +70,21 @@ describe('open-slide editor patch', () => {
         "return [{ id: 'folders', items: folderItems }, { id: 'navigation', items: navigation }];",
       ].join('\n'),
       'app/lib/themes.ts': 'export const themes: Theme[] = raw;\n',
+      'app/routes/home-shell.tsx': [
+        "import { themes as themeRegistry } from '../lib/themes';",
+        '<div className="flex">',
+        '  <div className="hidden md:block">',
+        '    <Sidebar folders={manifest.folders} />',
+        '  </div>',
+        '  <div className="relative flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">x</div>',
+        '</div>',
+      ].join('\n'),
     };
     const core = fakeCore(files);
     mkdirSync(path.join(core, 'dist'));
     writeFileSync(path.join(core, 'dist/index.js'), 'x;\n');
-    expect(patchCore(core)).toMatchObject({ switches: 1, left: [], tweaks: 11 });
-    expect(patchCore(core)).toMatchObject({ switches: 1, changed: 0, tweaks: 11 });
+    expect(patchCore(core)).toMatchObject({ switches: 1, left: [], tweaks: 13 });
+    expect(patchCore(core)).toMatchObject({ switches: 1, changed: 0, tweaks: 13 });
     const read = (rel: string) => readFileSync(path.join(core, 'src', rel), 'utf8');
     expect(read('app/routes/slide.tsx')).toContain('{true/*osp:player:notes*/ && (\n  <NotesDrawer');
     expect(read('app/routes/slide.tsx')).toContain('{false/*osp:no-editor*/ && <Agent />}');
@@ -84,6 +93,9 @@ describe('open-slide editor patch', () => {
     const sidebar = read('app/components/sidebar/sidebar.tsx');
     expect(sidebar).not.toContain('appTitle');
     expect(sidebar).toContain('<aside>\n<div aria-hidden style={{ height: 12 }} /*osp:player:title-gap*/ />');
+    const shell = read('app/routes/home-shell.tsx');
+    expect(shell).toContain('<div className="hidden md:block" hidden={manifest.folders.length === 0 && themeRegistry.length === 0');
+    expect(shell).toContain("style={manifest.folders.length === 0 && themeRegistry.length === 0 ? { paddingLeft: '0.5rem' } : undefined");
     const menu = read('app/components/command/home-command-menu.tsx');
     expect(menu).toContain("import { slideIds } from '../../lib/slides';\nimport { themes as ospThemes } from '../../lib/themes';");
     expect(menu).toContain('items: folderItems.filter((c) => c.id !== `view-${DRAFT_ID}` || folders.length > 0');
@@ -97,7 +109,7 @@ describe('open-slide editor patch', () => {
     const other = fakeCore({ ...files, 'app/components/notes-drawer.tsx': '<textarea onInput={edit} />\n' });
     mkdirSync(path.join(other, 'dist'));
     writeFileSync(path.join(other, 'dist/index.js'), 'x;\n');
-    expect(patchCore(other)).toMatchObject({ switches: 2, tweaks: 8 });
+    expect(patchCore(other)).toMatchObject({ switches: 2, tweaks: 10 });
     expect(readFileSync(path.join(other, 'src/app/routes/slide.tsx'), 'utf8')).toContain('{false/*osp:no-editor*/ && (\n  <NotesDrawer');
 
     // Also when only one of two text fields would become read-only.

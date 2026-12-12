@@ -22,14 +22,15 @@ const MARK = '/*osp:no-editor*/';
 //   nothing is ever saved (use-notes.ts only writes changed text);
 // - the sidebar drops open-slide's title and version, and shows Themes and
 //   Folders only when the deck has some (nothing can be added in OSP); the
-//   ⌘K menu lists Draft and Themes only then too.
+//   ⌘K menu lists Draft and Themes only then too, and without either the
+//   overview has no sidebar at all (⌘K still opens the menu).
 // One that does not match a newer open-slide is skipped: that version shows
 // that part as it is. To keep the code valid, a sidebar tweak matches only an
 // element that directly follows a tag (a JSX child), and uses a name only where
 // open-slide's own code uses it too (`count={themesCount}`, `needs`). Each
 // leaves its marker, so a second run changes nothing.
 // A local `folders` (also spread: `...folders`), not a member like `manifest.folders`.
-const NAME_FOLDERS = /(?<![\w$]|[\w$)\]]\.)folders\.(?:map|length)\b/;
+const NAME_FOLDERS = /(?<![\w$]|[\w$)\]?]\.)folders\.(?:map|length)\b/;
 const TWEAKS: { name: string; file: string; find: RegExp; put: string; needs?: RegExp }[] = [
   {
     name: 'notes',
@@ -75,6 +76,22 @@ const TWEAKS: { name: string; file: string; find: RegExp; put: string; needs?: R
     find: /(?<=[^=]>\s*)<FolderItem\s+row=\{\{ kind: 'draft' \}\}[^<]*?\/>/,
     put: '{folders.length > 0 /*osp:player:draft*/ && ($&)}',
     needs: NAME_FOLDERS,
+  },
+  {
+    // The overview without folders and themes: no sidebar, and the same gap left as right
+    // (inline, as the deck window is always wider than open-slide's md breakpoint).
+    name: 'sidebar-hide',
+    file: 'src/app/routes/home-shell.tsx',
+    find: /<div className="hidden md:block">(?=\s*<Sidebar\b)/,
+    put: '<div className="hidden md:block" hidden={manifest.folders.length === 0 && themeRegistry.length === 0 /*osp:player:sidebar-hide*/}>',
+    needs: /^(?=[\s\S]*\bmanifest\.folders\b)(?=[\s\S]*import \{ themes as themeRegistry \})/,
+  },
+  {
+    name: 'sidebar-hide-gap',
+    file: 'src/app/routes/home-shell.tsx',
+    find: /<div className="relative flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">/,
+    put: '<div className="relative flex min-w-0 flex-1 flex-col md:py-2 md:pr-2" style={manifest.folders.length === 0 && themeRegistry.length === 0 ? { paddingLeft: \'0.5rem\' } : undefined /*osp:player:sidebar-hide-gap*/}>',
+    needs: /osp:player:sidebar-hide\*/,
   },
   {
     name: 'menu-draft',
