@@ -412,7 +412,7 @@ function renderToolbar(s: ShellState) {
         {
           class: 'chip chip-error',
           title: s.showError,
-          onclick: (e: Event) => void window.osp.invoke('play', anchorOf(e.currentTarget as Element)),
+          onclick: (e: Event) => void window.osp.invoke('retry-show', anchorOf(e.currentTarget as Element)),
         },
         icon(ICONS.alert),
         'Show did not start · Retry',
@@ -445,15 +445,26 @@ function renderToolbar(s: ShellState) {
     play = h('button', { class: 'btn btn-primary', disabled: true }, h('span', { class: 'spinner' }), 'Starting…');
   } else {
     play = h(
-      'button',
-      {
-        class: 'btn btn-primary',
-        title: 'Play from the current page',
-        onclick: (e: Event) => void window.osp.invoke('play', anchorOf(e.currentTarget as Element)),
-      },
-      icon(ICONS.play),
-      'Play',
-      h('kbd', {}, '⌥⌘P'),
+      'div',
+      { class: 'split' },
+      h(
+        'button',
+        {
+          class: 'btn btn-primary',
+          title: 'Play from the current page',
+          onclick: (e: Event) => void window.osp.invoke('play', anchorOf(e.currentTarget as Element)),
+        },
+        icon(ICONS.play),
+        'Play',
+        h('kbd', {}, '⌥⌘P'),
+      ),
+      h('button', {
+        class: 'btn btn-primary split-more',
+        title: 'More ways to play',
+        'aria-label': 'More ways to play',
+        html: ICONS.chevronDown,
+        onclick: (e: Event) => void window.osp.invoke('play-menu', anchorOf((e.currentTarget as Element).parentElement as Element)),
+      }),
     );
   }
 

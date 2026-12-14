@@ -86,8 +86,9 @@ Press **Play** in the toolbar, **⌥⌘P**, or **F5** (from the first page) / **
 | Laptop + projector | Slides fullscreen on the projector, presenter view on the laptop. |
 | One display | Slides fullscreen. **P** switches to the presenter view and back. |
 | Projector plugged in or out during the talk | The show moves to the remaining display and stays on the same slide. |
+| **Play in Window** (the arrow next to **Play**, or the **Play** menu) | Slides in a normal window you can move and resize, for example to share only that window in a video call. **P** opens the presenter view as a second window. |
 
-With more than two displays, OSP puts the slides on the largest external display and the presenter view on the laptop. To choose other displays, click **2 displays** (or 3, 4, …) in the toolbar and pick the display for the slides and for the presenter view, also during a show. OSP remembers the choice and uses it whenever those displays are connected; **Choose Automatically** goes back to the rule. **X** swaps the two during the show.
+With more than two displays, OSP puts the slides on the largest external display and the presenter view on the laptop. To choose other displays, click **2 displays** (or 3, 4, …) in the toolbar and pick the display for the slides and for the presenter view, also during a show. OSP remembers the choice and uses it whenever those displays are connected; **Choose Automatically** goes back to the rule. **X** swaps the two during the show. To present without the presenter view, choose **No Presenter View** in the same menu; **P** still shows it during the show.
 
 The keys work no matter which OSP window is in front:
 
@@ -98,7 +99,7 @@ The keys work no matter which OSP window is in front:
 | Home / End | First / last page |
 | B or . | Black screen (again to return) |
 | W or , | White screen |
-| X | Swap displays (slides ↔ presenter view) |
+| X | Swap displays (slides ↔ presenter view), full screen only |
 | P | Show or hide the presenter view |
 | 1 2 3 … Return | Jump to that page |
 | O / L / H | Overview / laser pointer / help (open-slide) |

@@ -98,3 +98,20 @@ export function computeLayout(
     pickedSlides ?? others.reduce((a, b) => (b.bounds.width * b.bounds.height > a.bounds.width * a.bounds.height ? b : a));
   return opts.swapped ? { kind: 'dual', audience: presenter, presenter: audience } : { kind: 'dual', audience, presenter };
 }
+
+// A window of this aspect ratio in the middle of a work area, at most `share`
+// of its width and height (Play in Window).
+export function centeredWindow(work: Rect, ratio: number, share: number): Rect {
+  let width = Math.round(work.width * share);
+  let height = Math.round(width / ratio);
+  if (height > work.height * share) {
+    height = Math.round(work.height * share);
+    width = Math.round(height * ratio);
+  }
+  return {
+    x: work.x + Math.round((work.width - width) / 2),
+    y: work.y + Math.round((work.height - height) / 2),
+    width,
+    height,
+  };
+}

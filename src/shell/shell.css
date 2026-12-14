@@ -148,6 +148,28 @@ kbd {
   flex: none;
 }
 
+/* Play and its arrow (more ways to play) as one button. */
+.split {
+  display: inline-flex;
+  gap: 1px;
+}
+
+.split > .btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split-more.btn {
+  padding: 0 8px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.split-more.btn svg {
+  width: 10px;
+  height: 10px;
+}
+
 /* ---------- welcome ---------- */
 
 .welcome {

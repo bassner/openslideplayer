@@ -31,3 +31,25 @@ export function setDisplayChoice(choice: DisplayChoice | null): void {
   else rmSync(file(), { force: true });
   current = choice;
 }
+
+// Whether a full screen show on two displays shows the presenter view.
+// Off: the second display keeps what it showed (P still shows the view).
+let presenterOn: boolean | undefined;
+const presenterFile = () => path.join(app.getPath('userData'), 'presenter-view.json');
+
+export function presenterViewOn(): boolean {
+  if (presenterOn === undefined) {
+    try {
+      presenterOn = (JSON.parse(readFileSync(presenterFile(), 'utf8')) as { on?: unknown })?.on !== false;
+    } catch {
+      presenterOn = true;
+    }
+  }
+  return presenterOn;
+}
+
+export function setPresenterViewOn(on: boolean): void {
+  if (on) rmSync(presenterFile(), { force: true });
+  else writeFileSync(presenterFile(), `${JSON.stringify({ on: false })}\n`);
+  presenterOn = on;
+}

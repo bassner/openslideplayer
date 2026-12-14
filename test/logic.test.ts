@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { type KeyInput, showAction, startAction } from '../src/main/keys';
 import { isLanIPv4, lanHosts } from '../src/main/lan';
 import { parseState } from '../src/main/bridge-hub';
-import { choiceFor, computeLayout, type DisplayInfo, displayMenuLabel, displayRef, findDisplay } from '../src/main/layout';
+import { centeredWindow, choiceFor, computeLayout, type DisplayInfo, displayMenuLabel, displayRef, findDisplay } from '../src/main/layout';
 import { resumeRoute } from '../src/main/route';
 import {
   detectPackageManager,
@@ -288,6 +288,16 @@ const k = (key: string, extra: Partial<KeyInput> = {}): KeyInput => ({
   shift: false,
   isAutoRepeat: false,
   ...extra,
+});
+
+describe('centeredWindow', () => {
+  it('fits a 16:9 window into a wide work area by height', () => {
+    expect(centeredWindow({ x: 0, y: 25, width: 3000, height: 1000 }, 16 / 9, 0.7)).toEqual({ x: 878, y: 175, width: 1244, height: 700 });
+  });
+  it('fits by width on a laptop panel and stays inside a display on the left', () => {
+    const r = centeredWindow({ x: -1512, y: 38, width: 1512, height: 944 }, 16 / 9, 0.7);
+    expect(r).toEqual({ x: -1285, y: 213, width: 1058, height: 595 });
+  });
 });
 
 describe('keys', () => {

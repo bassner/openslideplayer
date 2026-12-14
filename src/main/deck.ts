@@ -8,7 +8,7 @@ import { patchCore } from './core-patch';
 import { resumeRoute } from './route';
 import { sourceSignature, watchSource } from './watch';
 import { coreSupport, newerMessage, unsupportedMessage } from './support';
-import { displayChoice, setDisplayChoice } from './display-choice';
+import { displayChoice, presenterViewOn, setDisplayChoice, setPresenterViewOn } from './display-choice';
 import { choiceFor, computeLayout, type DisplayChoice, type DisplayInfo, displayMenuLabel, displayName } from './layout';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
 import { copyFolder, extractZip, IntakeError, inputKind } from './intake';
@@ -59,8 +59,9 @@ export type AppContext = {
   release: (session: DeckSession) => void;
   activeShow: () => Show | null;
   setActiveShow: (show: Show | null) => void;
-  // The user picked displays for slides and presenter view.
-  displaysPicked: () => void;
+  // The user picked displays for slides and presenter view, or only turned
+  // the presenter view on or off (`keepSwap`: an X swap stays).
+  displaysPicked: (keepSwap?: boolean) => void;
 };
 
 // The label of open-slide's Present button in each of its languages (core/src/locale).
@@ -264,6 +265,12 @@ export class DeckSession {
     if (layout?.kind !== 'dual') {
       return { displays: list.length, displayHint: 'One display: slides fill the screen. Press P during the show to see the presenter view.' };
     }
+    if (!presenterViewOn()) {
+      return {
+        displays: list.length,
+        displayHint: `Slides on ${displayName(layout.audience)}, no presenter view. Click to choose other displays. Press P during the show to see the presenter view.`,
+      };
+    }
     return {
       displays: list.length,
       displayHint: `Slides on ${displayName(layout.audience)}, presenter view on ${displayName(layout.presenter)}. Click to choose other displays. Press X during the show to swap.`,
@@ -283,6 +290,7 @@ export class DeckSession {
       setDisplayChoice(choice);
       this.ctx.displaysPicked();
     };
+    const presenterOn = presenterViewOn();
     const label = (d: DisplayInfo) => displayMenuLabel(d, list);
     Menu.buildFromTemplate([
       { label: 'Slides on', enabled: false },
@@ -297,9 +305,21 @@ export class DeckSession {
       ...list.map((d) => ({
         label: label(d),
         type: 'checkbox' as const,
-        checked: d.id === presenter.id,
-        click: () => place(d.id === audience.id ? presenter : audience, d, 'presenter'),
+        checked: presenterOn && d.id === presenter.id,
+        click: () => {
+          setPresenterViewOn(true);
+          place(d.id === audience.id ? presenter : audience, d, 'presenter');
+        },
       })),
+      {
+        label: 'No Presenter View',
+        type: 'checkbox',
+        checked: !presenterOn,
+        click: () => {
+          setPresenterViewOn(false);
+          this.ctx.displaysPicked(true);
+        },
+      },
       { type: 'separator' },
       { label: 'Choose Automatically', type: 'checkbox', checked: displayChoice() === null, click: () => pick(null) },
     ]).popup({ window: this.window, x: anchor?.x, y: anchor?.y });
@@ -821,7 +841,23 @@ export class DeckSession {
     if (response === 1) this.dismissNotices();
   }
 
-  async play(slideId?: string, index?: number, anchor?: { x: number; y: number }, fromHandOff = false) {
+  // The Play button's arrow: full screen or in a window.
+  playMenu(anchor?: { x: number; y: number }) {
+    if (this.state.mode !== 'ready' || this.ctx.activeShow()) return;
+    Menu.buildFromTemplate([
+      { label: 'Play', accelerator: 'Alt+CmdOrCtrl+P', registerAccelerator: false, click: () => void this.play() },
+      { label: 'Play in Window', click: () => void this.play(undefined, undefined, anchor, false, true) },
+    ]).popup({ window: this.window, x: anchor?.x, y: anchor?.y });
+  }
+
+  // How the last show started, so Retry starts it the same way.
+  private lastWindowed = false;
+
+  retryShow(anchor?: { x: number; y: number }) {
+    return this.play(undefined, undefined, anchor, false, this.lastWindowed);
+  }
+
+  async play(slideId?: string, index?: number, anchor?: { x: number; y: number }, fromHandOff = false, inWindow = false) {
     if (this.state.mode !== 'ready' || !this.deckId || !this.content) return;
     const existing = this.ctx.activeShow();
     if (existing || this.state.show === 'starting') return;
@@ -830,7 +866,7 @@ export class DeckSession {
     if (this.handoff && !fromHandOff) return;
     const id = slideId ?? this.route.slideId ?? (this.state.presentations.length === 1 ? this.state.presentations[0]?.id : null);
     if (!id) {
-      this.presentationMenu(anchor, (picked) => void this.play(picked, 0), 'Play which presentation?');
+      this.presentationMenu(anchor, (picked) => void this.play(picked, 0, undefined, false, inWindow), 'Play which presentation?');
       return;
     }
     let startIndex = index ?? 0;
@@ -866,7 +902,9 @@ export class DeckSession {
       },
       id,
       startIndex,
+      inWindow,
     );
+    this.lastWindowed = inWindow;
     this.ctx.setActiveShow(show);
     this.myShow = show;
     this.set({ show: 'starting', showError: null });

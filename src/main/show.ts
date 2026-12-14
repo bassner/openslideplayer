@@ -1,8 +1,8 @@
 import { type BaseWindow, BrowserWindow, powerSaveBlocker, screen, type Session, type WebContents } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState, sendCommand } from './bridge-hub';
 import { type KeyInput, showAction, type WindowRole } from './keys';
-import { displayChoice } from './display-choice';
-import { computeLayout } from './layout';
+import { displayChoice, presenterViewOn } from './display-choice';
+import { centeredWindow, computeLayout } from './layout';
 import { applyContentPolicy, contentWebPreferences } from './security';
 import { focus, reveal, showDisplays as displays } from './test-env';
 
@@ -32,7 +32,10 @@ export class Show {
   private placedFrom: { deckDisplayId: number | null; primaryId: number | null } | null = null;
   // One display: which of the two views fills it.
   private singleView: 'audience' | 'presenter' = 'audience';
-  private presenterHidden = false;
+  private presenterHidden: boolean;
+  // Play in Window: the presenter view has been placed once; after that it
+  // stays where the user moved it.
+  private presenterPlaced = false;
   private present = { active: false, warming: true };
   private blocker: number | null = null;
   private cleanups: (() => void)[] = [];
@@ -43,24 +46,45 @@ export class Show {
     private readonly host: ShowHost,
     slideId: string,
     private readonly startIndex: number,
+    // Play in Window: normal windows the user can move and resize, for
+    // sharing one window in a video call. The presenter view starts hidden.
+    readonly windowed = false,
   ) {
     this.slideId = slideId;
-    const make = () =>
+    this.presenterHidden = windowed || !presenterViewOn();
+    const make = (role: 'audience' | 'presenter') =>
       new BrowserWindow({
         show: false,
-        frame: false,
         backgroundColor: '#000000',
-        hasShadow: false,
-        roundedCorners: false,
-        enableLargerThanScreen: true,
         fullscreenable: false,
-        minimizable: false,
-        skipTaskbar: true,
         title: 'OpenSlidePlayer Show',
         webPreferences: contentWebPreferences(host.bridgePreload, host.session),
+        ...(windowed
+          ? { minWidth: 320, minHeight: 180, ...(role === 'audience' ? { titleBarStyle: 'hidden' as const } : {}) }
+          : {
+              frame: false,
+              hasShadow: false,
+              roundedCorners: false,
+              enableLargerThanScreen: true,
+              minimizable: false,
+              skipTaskbar: true,
+            }),
       });
-    this.audience = make();
-    this.presenter = make();
+    this.audience = make('audience');
+    this.presenter = make('presenter');
+    if (windowed) {
+      // Like Keynote's Play in Window: the slides window has no title bar and
+      // stays 16:9. Esc or ⌘W ends the show; its top edge moves it.
+      this.audience.setWindowButtonVisibility(false);
+      this.audience.setAspectRatio(16 / 9);
+      this.audience.webContents.on('dom-ready', () => {
+        void this.audience.webContents
+          .executeJavaScript(
+            `(() => { const d = document.createElement('div'); d.setAttribute('data-osp-drag', ''); d.style.cssText = 'position:fixed;top:0;left:0;right:0;height:24px;z-index:2147483647;-webkit-app-region:drag;app-region:drag'; document.documentElement.append(d); })()`,
+          )
+          .catch(() => {});
+      });
+    }
     this.presenter.setBackgroundColor('#0a0a0a');
     for (const [win, role] of [
       [this.audience, 'audience'],
@@ -69,6 +93,19 @@ export class Show {
       applyContentPolicy(win.webContents, { origin: () => host.origin });
       win.webContents.on('before-input-event', (e, input) => this.onKey(role, e, input));
       win.on('closed', () => this.end());
+      // Two windows with the page's title look the same in a video call's
+      // window list: name what each one shows.
+      win.on('page-title-updated', (e, title) => {
+        e.preventDefault();
+        win.setTitle(`${title} · ${role === 'audience' ? 'Slides' : 'Presenter View'}`);
+      });
+      // In a window, closing the presenter view only hides it, like P.
+      if (windowed && role === 'presenter')
+        win.on('close', (e) => {
+          if (this.phase !== 'running') return;
+          e.preventDefault();
+          this.togglePresenter();
+        });
       win.webContents.on('render-process-gone', () => this.end('The show window stopped unexpectedly.'));
     }
     // Only the audience plays sound. The presenter's slide previews and the deck
@@ -276,21 +313,24 @@ export class Show {
   }
 
   swap() {
-    if (this.phase !== 'running') return;
+    if (this.phase !== 'running' || this.windowed) return;
     if (displays().length >= 2) this.swapped = !this.swapped;
     else this.singleView = this.singleView === 'audience' ? 'presenter' : 'audience';
     this.applyLayout(true);
   }
 
   // The user picked other displays: they apply as picked, not swapped.
-  displaysPicked() {
-    this.swapped = false;
+  // Only turning the presenter view on or off keeps an X swap.
+  displaysPicked(keepSwap = false) {
+    if (this.windowed) return;
+    if (!keepSwap) this.swapped = false;
+    this.presenterHidden = !presenterViewOn();
     if (this.phase === 'running') this.applyLayout(true);
   }
 
   togglePresenter() {
     if (this.phase !== 'running') return;
-    if (displays().length >= 2) this.presenterHidden = !this.presenterHidden;
+    if (this.windowed || displays().length >= 2) this.presenterHidden = !this.presenterHidden;
     else this.singleView = this.singleView === 'audience' ? 'presenter' : 'audience';
     this.applyLayout(true);
   }
@@ -300,7 +340,8 @@ export class Show {
     // Display changes arrive in bursts while macOS rearranges screens.
     this.layoutTimer = setTimeout(() => {
       this.layoutTimer = null;
-      if (this.phase === 'running') this.applyLayout(true);
+      // Windows stay where the user put them; macOS moves them off a display that is gone.
+      if (this.phase === 'running' && !this.windowed) this.applyLayout(true);
     }, 300);
   }
 
@@ -328,6 +369,7 @@ export class Show {
   }
 
   private applyLayout(visible: boolean) {
+    if (this.windowed) return this.applyWindowed(visible);
     this.placedFrom = this.currentBasis();
     const layout = computeLayout(displays(), { ...this.layoutBasis(), choice: displayChoice() });
     if (!layout) return;
@@ -351,6 +393,37 @@ export class Show {
     back.hide();
     reveal(front);
     focus(front);
+  }
+
+  // Play in Window: the slides open in a 16:9 window on the deck window's
+  // display, the presenter view (P) on the display it would use full screen.
+  private applyWindowed(visible: boolean) {
+    const list = displays();
+    const basis = this.currentBasis();
+    const home = list.find((d) => d.id === basis.deckDisplayId) ?? list[0];
+    if (!home) return;
+    if (!visible) {
+      this.audience.setBounds(centeredWindow(home.workArea, 16 / 9, 0.7));
+      return;
+    }
+    if (!this.audience.isVisible()) {
+      reveal(this.audience);
+      focus(this.audience);
+    }
+    if (this.presenterHidden) {
+      if (!this.presenter.isVisible()) return;
+      this.presenter.hide();
+      focus(this.audience);
+      return;
+    }
+    if (!this.presenterPlaced) {
+      const layout = computeLayout(list, { ...basis, swapped: false, choice: displayChoice() });
+      const where = layout?.kind === 'dual' ? layout.presenter : home;
+      this.presenter.setBounds(centeredWindow(where.workArea, 16 / 10, 0.8));
+      this.presenterPlaced = true;
+    }
+    reveal(this.presenter);
+    focus(this.presenter);
   }
 
   end(error?: string) {

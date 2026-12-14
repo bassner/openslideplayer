@@ -65,9 +65,9 @@ const ctx: AppContext = {
     if (sessions.size === 0 && !quitting) setTimeout(() => sessions.size === 0 && !quitting && showWelcome(), 0);
   },
   activeShow: () => activeShow,
-  displaysPicked() {
+  displaysPicked(keepSwap) {
     // The show first: it drops the X swap, which the toolbar hints then read.
-    activeShow?.displaysPicked();
+    activeShow?.displaysPicked(keepSwap);
     for (const s of sessions) s.updateDisplays();
   },
   setActiveShow(show) {
@@ -190,6 +190,10 @@ ipcMain.handle('osp:shell', async (e, action: string, arg: unknown) => {
   switch (action) {
     case 'play':
       return session?.play(undefined, undefined, anchorArg(arg));
+    case 'play-menu':
+      return session?.playMenu(anchorArg(arg));
+    case 'retry-show':
+      return session?.retryShow(anchorArg(arg));
     case 'switch-menu':
       return session?.switchMenu(anchorArg(arg));
     case 'display-menu':
@@ -359,6 +363,11 @@ function refreshMenu() {
           accelerator: 'Alt+CmdOrCtrl+P',
           enabled: !showRunning,
           click: () => void focusedSession()?.play(),
+        },
+        {
+          label: 'Play in Window',
+          enabled: !showRunning,
+          click: () => void focusedSession()?.play(undefined, undefined, undefined, false, true),
         },
         { label: 'End Show', enabled: showRunning, click: () => activeShow?.end() },
         { type: 'separator' },

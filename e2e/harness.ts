@@ -76,8 +76,12 @@ export async function launch(userData: string, env: Record<string, string> = {})
     Menu.prototype.popup = function (this: Electron.Menu) {
       const labels = this.items.map((i) => i.label);
       (g.__menus as string[][]).push(labels);
-      const wanted = g.__pick as string | null;
-      const item = this.items.find((i) => i.label === wanted) ?? this.items.find((i) => i.enabled && i.click && i.type !== 'separator' && i.label);
+      // A label, or { label, nth } when the label appears more than once (display menu).
+      const pick = g.__pick as string | { label: string; nth: number } | null;
+      const wanted = typeof pick === 'string' ? { label: pick, nth: 0 } : pick;
+      const item =
+        this.items.filter((i) => i.label === wanted?.label)[wanted?.nth ?? 0] ??
+        this.items.find((i) => i.enabled && i.click && i.type !== 'separator' && i.label);
       item?.click(undefined as never, undefined as never, undefined as never);
     };
   });

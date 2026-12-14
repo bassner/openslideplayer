@@ -215,6 +215,93 @@ test.describe.serial('decks', () => {
     expect(listing(deck('fresh'))).toEqual(before);
   });
 
+  test('play in a window; no presenter view on two displays', async () => {
+    const pick = (p: unknown) => osp.ev((_e, v) => void ((globalThis as any).__pick = v), p);
+    const menus = () => osp.ev(() => (globalThis as any).__menus as string[][]);
+
+    // The arrow next to Play: Play in Window.
+    await pick('Play in Window');
+    await osp.ev(() => (globalThis as any).__osp.sessions().at(-1).playMenu());
+    expect((await menus()).at(-1)).toEqual(['Play', 'Play in Window']);
+    let info = await waitFor(() => showInfo(osp), (i) => i.running, 20_000);
+    // A normal window on the deck window's display, not on top; the presenter view starts hidden.
+    const win = await osp.ev(({ screen }) => {
+      const s = (globalThis as any).__osp.activeShow();
+      const w = s.audience as Electron.BrowserWindow;
+      return {
+        windowed: s.windowed,
+        bounds: w.getBounds(),
+        content: w.getContentBounds(),
+        title: w.getTitle(),
+        work: screen.getDisplayMatching(w.getBounds()).workArea,
+        resizable: w.isResizable(),
+        onTop: w.isAlwaysOnTop(),
+      };
+    });
+    expect(win.windowed).toBe(true);
+    expect(info.audience?.display).toBe(PRESENTER_DISPLAY);
+    expect(info.audience?.visible).toBe(true);
+    expect(info.presenter?.visible).toBe(false);
+    expect(win.bounds.width).toBeLessThan(win.work.width);
+    expect(win.resizable).toBe(true);
+    expect(win.onTop).toBe(false);
+    // No title bar: the slides fill the 16:9 window, and the title (for a video call's window list) says which window it is.
+    expect(win.content).toEqual(win.bounds);
+    expect(Math.abs(win.content.width / win.content.height - 16 / 9)).toBeLessThan(0.01);
+    expect(await evalIn<boolean>(osp, AUD, 'document.querySelector("[data-osp-drag]") !== null')).toBe(true);
+    expect(win.title).toMatch(/ · Slides$/);
+
+    // Keys drive it, X does nothing, P shows the presenter view as a second window.
+    await key(osp, 'audience', 'Right');
+    info = await waitFor(() => showInfo(osp), (i) => (i.index ?? 0) > 0 || (i.stepIndex ?? 0) > 0);
+    await key(osp, 'audience', 'X');
+    await sleep(400);
+    expect((await showInfo(osp)).audience?.bounds).toEqual(win.bounds);
+    await key(osp, 'audience', 'P');
+    info = await waitFor(() => showInfo(osp), (i) => !!i.presenter?.visible);
+    expect(info.presenter?.visible).toBe(true);
+    expect(await osp.ev(() => (globalThis as any).__osp.activeShow().presenter.getTitle())).toMatch(/ · Presenter View$/);
+    await sleep(800);
+    await shot(osp, AUD, 'window-audience');
+    await shot(osp, PRES, 'window-presenter');
+    // Closing the presenter window only hides it; the show goes on.
+    await osp.ev(() => (globalThis as any).__osp.activeShow().presenter.close());
+    info = await waitFor(() => showInfo(osp), (i) => i.presenter?.visible === false);
+    expect(info.running).toBe(true);
+    // Esc in the slides window ends the show.
+    await key(osp, 'audience', 'Escape');
+    await waitFor(() => osp.ev(() => !!(globalThis as any).__osp.activeShow()), (v) => !v);
+
+    // Display menu: No Presenter View. Full screen then shows only the slides; P still shows the view.
+    await pick('No Presenter View');
+    await osp.ev(() => (globalThis as any).__osp.sessions().at(-1).displayMenu());
+    expect((await menus()).at(-1)).toContain('No Presenter View');
+    const hint = () => evalIn<string>(osp, SHELL, 'document.querySelector(".displays-pick")?.title ?? ""');
+    expect(await waitFor(hint, (t) => t.includes('no presenter view'))).toContain('no presenter view');
+    expect(await play(osp)).toBe(true);
+    info = await showInfo(osp);
+    expect(info.audience?.display).toBe(AUDIENCE_DISPLAY);
+    expect(info.presenter?.visible).toBe(false);
+    await key(osp, 'audience', 'P');
+    info = await waitFor(() => showInfo(osp), (i) => !!i.presenter?.visible);
+    expect(info.presenter?.display).toBe(PRESENTER_DISPLAY);
+    await endShow(osp);
+
+    // Picking a display for the presenter view turns it on again (kept for the next tests).
+    const label = await osp.ev(
+      (_e, name: string) => ((globalThis as any).__menus.at(-1) as string[]).find((l) => l.startsWith(name)) as string,
+      PRESENTER_DISPLAY,
+    );
+    await pick({ label, nth: 1 });
+    await osp.ev(() => (globalThis as any).__osp.sessions().at(-1).displayMenu());
+    expect(await waitFor(hint, (t) => t.includes(`presenter view on ${PRESENTER_DISPLAY}`))).toContain(`presenter view on ${PRESENTER_DISPLAY}`);
+    expect(await play(osp)).toBe(true);
+    expect((await showInfo(osp)).presenter?.visible).toBe(true);
+    await endShow(osp);
+    await pick('Choose Automatically');
+    await osp.ev(() => (globalThis as any).__osp.sessions().at(-1).displayMenu());
+  });
+
   test('zip with node_modules from another machine, caches and a foreign lockfile', async () => {
     const { state, ms } = await openDeck(osp, zip('foreign-node-modules.zip'));
     test.info().annotations.push({ type: 'open-ms', description: String(ms) });
