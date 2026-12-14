@@ -130,12 +130,14 @@ export async function copyFolder(src: string, dest: string): Promise<void> {
   await walk(root, dest);
 }
 
-export type InputKind = 'zip' | 'folder';
+// `html`: a page exported with open-slide's "Export HTML".
+export type InputKind = 'zip' | 'folder' | 'html';
 
 export async function inputKind(input: string): Promise<InputKind> {
   const stat = await fs.stat(input).catch(() => null);
   if (!stat) throw new IntakeError('The file or folder no longer exists.');
   if (stat.isDirectory()) return 'folder';
+  if (/\.html?$/i.test(input)) return 'html';
   const fd = await fs.open(input, 'r');
   try {
     const head = Buffer.alloc(4);
@@ -144,5 +146,5 @@ export async function inputKind(input: string): Promise<InputKind> {
   } finally {
     await fd.close();
   }
-  throw new IntakeError('OpenSlidePlayer opens .zip files and folders with an open-slide deck.');
+  throw new IntakeError('OpenSlidePlayer opens .zip files and folders with an open-slide deck, and .html files exported from open-slide.');
 }

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, type MenuItemConstructorOptions, screen, shell } from 'electron';
-import { DeckCache } from './cache';
+import { DeckCache, isStatic } from './cache';
 import { type AppContext, DeckSession } from './deck';
 import { assetPath, getRuntime } from './paths';
 import { killAllRuns } from './run';
@@ -109,9 +109,9 @@ function openCached(id: string) {
 async function showOpenDialog(parent?: BrowserWindow) {
   const options: Electron.OpenDialogOptions = {
     title: 'Open Deck',
-    message: 'Choose an open-slide deck: a .zip file or a folder.',
+    message: 'Choose an open-slide deck: a .zip file or a folder, or an .html file exported from open-slide.',
     properties: ['openFile', 'openDirectory'],
-    filters: [{ name: 'Deck', extensions: ['zip'] }],
+    filters: [{ name: 'Deck', extensions: ['zip', 'html', 'htm'] }],
   };
   const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
   if (!res.canceled) for (const p of res.filePaths) openPath(p);
@@ -175,7 +175,7 @@ function whereFrom(source: string): { kind: string; folder: string } {
 async function recentDecks() {
   const list = await cache.list();
   return list
-    .filter((m) => m.prepared)
+    .filter((m) => m.prepared || isStatic(m))
     .slice(0, 12)
     .map((m) => ({ id: m.id, name: m.name, lastOpened: m.lastOpened, source: m.source, ...whereFrom(m.source) }));
 }

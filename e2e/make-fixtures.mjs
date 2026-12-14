@@ -1,7 +1,7 @@
 // Builds the deck fixtures for the end-to-end tests: node e2e/make-fixtures.mjs <out dir>
 // Needs the internet once (npx @open-slide/cli init, npm install for Linux).
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -69,6 +69,21 @@ workspace('deps-zoo', { pkg: { dependencies: zooDeps }, slides: { zoo: readFileS
 const liveDemo = workspace('live-demo', { slides: { live: readFileSync(path.join(here, 'fixtures', 'live-demo.tsx'), 'utf8') } });
 mkdirSync(path.join(liveDemo, 'slides', 'live', 'assets'), { recursive: true });
 cpSync(path.join(here, 'fixtures', 'clip.mp4'), path.join(liveDemo, 'slides', 'live', 'assets', 'clip.mp4'));
+
+// 14. A deck built with `open-slide build` (decks/static-build), and the deck it
+//     came from, which keeps its dist/ folder (it must still open as a deck).
+//     The HTML export is made by the e2e test itself with open-slide's own button.
+const staticSrc = workspace('static-src', { slides: { talk: readFileSync(path.join(here, 'fixtures', 'static-talk.tsx'), 'utf8') } });
+mkdirSync(path.join(staticSrc, 'slides', 'talk', 'assets'), { recursive: true });
+// Larger than Vite's 4 KB inline limit, so it stays a file in the build and the export.
+const dots = Array.from({ length: 160 }, (_, i) => `<circle cx="${(i * 37) % 640}" cy="${(i * 53) % 360}" r="${6 + (i % 9)}" fill="hsl(${(i * 23) % 360} 80% 60%)"/>`).join('');
+writeFileSync(path.join(staticSrc, 'slides', 'talk', 'assets', 'photo.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="#1e293b"/>${dots}</svg>`);
+symlinkSync(path.join(fresh, 'node_modules'), path.join(staticSrc, 'node_modules'));
+sh('node', [path.join(fresh, 'node_modules', '@open-slide', 'core', 'bin.js'), 'build'], staticSrc);
+rmSync(path.join(staticSrc, 'node_modules'));
+const staticBuild = path.join(decks, 'static-build');
+rmSync(staticBuild, { recursive: true, force: true });
+cpSync(path.join(staticSrc, 'dist'), staticBuild, { recursive: true });
 
 // Zips -----------------------------------------------------------------
 const zipDir = (src, zip, { keepParent = true } = {}) => {

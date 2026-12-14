@@ -1,9 +1,10 @@
 import { type BaseWindow, BrowserWindow, powerSaveBlocker, screen, type Session, type WebContents } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState, sendCommand } from './bridge-hub';
-import { inputKeyCode, type KeyInput, showAction, type WindowRole } from './keys';
+import { inputKeyCode, type KeyInput, normalizeKey, showAction, type WindowRole } from './keys';
 import { displayChoice, presenterViewOn } from './display-choice';
 import { centeredWindow, computeLayout } from './layout';
 import { applyContentPolicy, contentWebPreferences } from './security';
+import { exportPageJs, stepExportJs } from './static';
 import { focus, reveal, showDisplays as displays } from './test-env';
 
 const READY_TIMEOUT_MS = 20_000;
@@ -49,9 +50,12 @@ export class Show {
     // Play in Window: normal windows the user can move and resize, for
     // sharing one window in a video call. The presenter view starts hidden.
     readonly windowed = false,
+    // `export`: an HTML export of open-slide (static.ts). Only the slides
+    // window, no open-slide Player and no presenter view; OSP drives its keys.
+    readonly mode: 'player' | 'export' = 'player',
   ) {
     this.slideId = slideId;
-    this.presenterHidden = windowed || !presenterViewOn();
+    this.presenterHidden = windowed || mode === 'export' || !presenterViewOn();
     const make = (role: 'audience' | 'presenter') =>
       new BrowserWindow({
         show: false,
@@ -127,6 +131,7 @@ export class Show {
   }
 
   async start(): Promise<void> {
+    if (this.mode === 'export') return this.startExport();
     const { origin } = this.host;
     const id = encodeURIComponent(this.slideId);
     this.applyLayout(false);
@@ -172,7 +177,98 @@ export class Show {
       this.end('The slides did not start within 20 seconds.');
       return;
     }
+    this.begin();
+  }
 
+  // An export: load its page and bring it to the deck window's page.
+  private async startExport(): Promise<void> {
+    this.applyLayout(false);
+    this.audience.webContents.on('dom-ready', () => this.audience.webContents.send('osp:audience'));
+    let loadError: string | null = null;
+    const load = this.audience.loadURL(`${this.host.origin}/`).catch((err: unknown) => {
+      if (!/ERR_ABORTED/.test(String((err as Error)?.message ?? err))) loadError = String((err as Error)?.message ?? err);
+    });
+    const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), READY_TIMEOUT_MS));
+    if ((await Promise.race([load, timeout])) === 'timeout') loadError = 'it did not load within 20 seconds';
+    if (!this.running) return;
+    if (loadError) {
+      this.end(`The slides could not be loaded (${loadError}).`);
+      return;
+    }
+    this.exportIndex = await this.audience.webContents.executeJavaScript(stepExportJs(this.startIndex), true).catch(() => 0);
+    if (!this.running) return;
+    // Its page, for the deck window when the show ends.
+    const poll = setInterval(() => {
+      if (this.audience.isDestroyed()) return;
+      void this.audience.webContents
+        .executeJavaScript(exportPageJs, true)
+        .then((i: number) => {
+          this.exportIndex = i;
+        })
+        .catch(() => {});
+    }, 400);
+    this.cleanups.push(() => clearInterval(poll));
+    this.begin();
+  }
+
+  private exportIndex = 0;
+  // An export's black or white screen (OSP's own: the page has none).
+  private cover: 'black' | 'white' | null = null;
+
+  private toggleCover(mode: 'black' | 'white') {
+    this.cover = this.cover === mode ? null : mode;
+    const color = this.cover === 'white' ? '#fff' : '#000';
+    void this.audience.webContents
+      .executeJavaScript(
+        `(() => { let d = document.getElementById('osp-cover'); if (${this.cover === null}) { d?.remove(); return; } if (!d) { d = document.createElement('div'); d.id = 'osp-cover'; d.style.cssText = 'position:fixed;inset:0;z-index:2147483646'; document.documentElement.append(d); } d.style.background = '${color}'; })()`,
+        true,
+      )
+      .catch(() => {});
+  }
+
+  // Keys in an export's slides window (also the ones the other windows send
+  // here): its page knows arrows, Space, Page Up/Down, Home and End; OSP adds
+  // the clicker keys and the black and white screen.
+  private onExportKey(event: Electron.Event, input: Electron.Input) {
+    if (input.meta || input.control || input.alt || input.type !== 'keyDown') return;
+    const key = normalizeKey(input.key);
+    const once = (fn: () => void) => {
+      event.preventDefault();
+      if (!input.isAutoRepeat) fn();
+    };
+    const arrow = (keyCode: 'Right' | 'Left') => {
+      event.preventDefault();
+      const wc = this.audience.webContents;
+      wc.sendInputEvent({ type: 'keyDown', keyCode });
+      wc.sendInputEvent({ type: 'keyUp', keyCode });
+    };
+    switch (key) {
+      case 'Enter':
+      case 'MediaTrackNext':
+        return arrow('Right');
+      case 'Backspace':
+      case 'MediaTrackPrevious':
+        return arrow('Left');
+      case '.':
+      case 'b':
+        return once(() => this.toggleCover('black'));
+      case ',':
+      case 'w':
+        return once(() => this.toggleCover('white'));
+      case 'Escape':
+        return once(() => (this.cover ? this.toggleCover(this.cover) : this.end()));
+      case 'x':
+        return once(() => this.swap());
+      case 'p':
+      case 'F5':
+        event.preventDefault();
+        return;
+      default:
+        return;
+    }
+  }
+
+  private begin() {
     this.phase = 'running';
     this.blocker = powerSaveBlocker.start('prevent-display-sleep');
     const onDisplays = () => this.scheduleLayout();
@@ -268,6 +364,14 @@ export class Show {
   private onKey(role: WindowRole, event: Electron.Event, input: Electron.Input) {
     if (this.phase !== 'running') return;
     if (role !== 'deck' && this.typing[role]) return;
+    if (this.mode === 'export') {
+      if (role === 'audience') return this.onExportKey(event, input);
+      // Everything goes to the slides window, where onExportKey handles it.
+      if (input.meta || input.control || input.alt) return;
+      event.preventDefault();
+      if (input.type === 'keyDown') this.forwardKey(input);
+      return;
+    }
     // An overview, help or text field is open in the audience window: there
     // it gets every key, OSP's own included, so the other windows send it all.
     if (role !== 'audience' && this.typing.audience && !input.meta && !input.control && !input.alt) {
@@ -320,6 +424,7 @@ export class Show {
   swap() {
     if (this.phase !== 'running' || this.windowed) return;
     if (displays().length >= 2) this.swapped = !this.swapped;
+    else if (this.mode === 'export') return;
     else this.singleView = this.singleView === 'audience' ? 'presenter' : 'audience';
     this.applyLayout(true);
   }
@@ -329,12 +434,12 @@ export class Show {
   displaysPicked(keepSwap = false) {
     if (this.windowed) return;
     if (!keepSwap) this.swapped = false;
-    this.presenterHidden = !presenterViewOn();
+    this.presenterHidden = this.mode === 'export' || !presenterViewOn();
     if (this.phase === 'running') this.applyLayout(true);
   }
 
   togglePresenter() {
-    if (this.phase !== 'running') return;
+    if (this.phase !== 'running' || this.mode === 'export') return;
     if (this.windowed || displays().length >= 2) this.presenterHidden = !this.presenterHidden;
     else this.singleView = this.singleView === 'audience' ? 'presenter' : 'audience';
     this.applyLayout(true);
@@ -439,8 +544,25 @@ export class Show {
     if (this.layoutTimer) clearTimeout(this.layoutTimer);
     if (this.blocker !== null && powerSaveBlocker.isStarted(this.blocker)) powerSaveBlocker.stop(this.blocker);
     for (const c of this.cleanups.splice(0)) c();
-    for (const win of [this.audience, this.presenter]) if (!win.isDestroyed()) win.destroy();
-    const last = this.state ? { slideId: this.slideId, index: this.state.index } : null;
-    this.host.onEnded(wasRunning || !error ? last : null, error);
+    const finish = () => {
+      for (const win of [this.audience, this.presenter]) if (!win.isDestroyed()) win.destroy();
+      const last =
+        this.mode === 'export' ? { slideId: this.slideId, index: this.exportIndex } : this.state ? { slideId: this.slideId, index: this.state.index } : null;
+      this.host.onEnded(wasRunning || !error ? last : null, error);
+    };
+    // An export's page is only known to its page: read it once more (a key
+    // pressed just before Esc), out of sight, then close.
+    if (this.mode === 'export' && wasRunning && !this.audience.isDestroyed()) {
+      for (const win of [this.audience, this.presenter]) if (!win.isDestroyed()) win.hide();
+      const read = this.audience.webContents.executeJavaScript(exportPageJs, true).then(
+        (i: number) => {
+          this.exportIndex = i;
+        },
+        () => {},
+      );
+      void Promise.race([read, new Promise((r) => setTimeout(r, 500))]).then(finish);
+      return;
+    }
+    finish();
   }
 }

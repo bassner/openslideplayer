@@ -47,3 +47,7 @@ export function unsupportedMessage(wanted: string, bundled: string): string {
 export function newerMessage(version: string, bundled: string): string {
   return `This deck uses open-slide ${version}, which is newer than this version of OpenSlidePlayer supports (${SUPPORTED_MIN} to ${bundled}). Some things may not work. Check for an OpenSlidePlayer update.`;
 }
+
+export function buildUnsupportedMessage(version: string | null, bundled: string): string {
+  return `This build was made with ${version ? `open-slide ${version}` : 'an open-slide version OpenSlidePlayer cannot read'}. This version of OpenSlidePlayer supports open-slide ${SUPPORTED_MIN} to ${bundled}. Build the deck again with one of these versions, or open the deck itself.`;
+}

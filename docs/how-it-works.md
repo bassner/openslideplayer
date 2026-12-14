@@ -107,6 +107,17 @@ To change the page from outside, a same-origin page posts a command on that chan
 5. When a display is added or removed, OSP moves the windows (`display-added`, `display-removed`, `display-metrics-changed`). The page stays, because the slides window is moved, not reloaded.
 6. On quit, OSP sends SIGTERM to the server and SIGKILL after 3 seconds. The IPC `disconnect` also ends the server when OSP crashes.
 
+## Builds and HTML exports
+
+When a zip or folder holds no workspace, OSP looks for what open-slide already turned into files (`src/main/static.ts`):
+
+- **Build** (`open-slide build`): a folder whose `index.html` loads a module script that contains `open-slide:presenter:`. It is the whole open-slide app, compiled, with the editor left out (`import.meta.env.DEV` is false in a build). OSP reads what open-slide's Vite plugin compiled into the bundle: the presentation ids from `loadSlide`'s switch (the cases before `Slide not found: `), and the open-slide version and `build` settings from its config module. A build from outside the supported range, or made for another `base` than `/`, does not open; one with `showSlideUi: false` opens but cannot play (its Player has no controls and no presenter sync).
+- **HTML export** (**Export as HTML**, `lib/export-html.ts`): an `.html` file with `class="os-stage"` and `id="os-frame"`, plus its `assets` folder when it has images. Each page is rendered once to fixed HTML, with a small script for arrows, Space, Page Up/Down, Home, End and steps. It has no notes and no presenter channel. OSP copies only the page and its `assets` folder.
+
+OSP serves both itself on 127.0.0.1 (GET and HEAD only, inside the cached copy; a build's app routes get `index.html`). No package is installed and no open-slide server runs. The trust question is asked as for a deck, but with its own text and its own approval: approving a build or export at a path never counts for a deck at that path, whose code would run on the Mac.
+
+A build plays like a workspace. An export plays in a show of its own kind (`Show` with `mode: 'export'`): only the slides window, ready when its page has loaded, brought to the deck window's page with its own keys (Home, then Page Down), and the deck window is brought to the last page afterwards. The other windows send every key to it; OSP turns Return and Backspace into arrows there and draws the black and white screen itself.
+
 ## Pitfalls found with real decks
 
 | What happens | Source | What OSP does |

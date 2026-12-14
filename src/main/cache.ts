@@ -14,6 +14,11 @@ export type PreparedInfo = {
 
 export type DeckMeta = {
   id: string;
+  // A workspace runs on open-slide's dev server; a build or an HTML export is
+  // served as files (static.ts). Missing means workspace.
+  kind?: 'workspace' | 'build' | 'export';
+  // The page of an export.
+  entry?: string;
   name: string;
   source: string;
   createdAt: number;
@@ -25,6 +30,10 @@ export type DeckMeta = {
   prepared?: PreparedInfo;
   notices: string[];
 };
+
+export function isStatic(meta: DeckMeta | null | undefined): boolean {
+  return meta?.kind === 'build' || meta?.kind === 'export';
+}
 
 export class DeckCache {
   constructor(readonly root: string) {}
@@ -69,8 +78,13 @@ export class DeckCache {
 
   // Trust belongs to the zip file or folder the person approved, by its path,
   // apart from the cached copies (two paths with the same content share one).
-  isTrustedSource(source: string): boolean {
-    return this.readTrusted()?.includes(path.resolve(source)) ?? false;
+  // Approving a build or export (`static`: it only runs as a web page) never
+  // counts for a deck at that path, whose code runs on the Mac; the other way
+  // round it does.
+  isTrustedSource(source: string, scope: 'deck' | 'static' = 'deck'): boolean {
+    const list = this.readTrusted() ?? [];
+    const p = path.resolve(source);
+    return list.includes(p) || (scope === 'static' && list.includes(`static:${p}`));
   }
 
   private readTrusted(): string[] | null {
@@ -82,10 +96,10 @@ export class DeckCache {
     }
   }
 
-  trustSource(source: string): Promise<void> {
+  trustSource(source: string, scope: 'deck' | 'static' = 'deck'): Promise<void> {
     return this.serial('trust', async () => {
       const list = new Set(this.readTrusted() ?? []);
-      list.add(path.resolve(source));
+      list.add(`${scope === 'static' ? 'static:' : ''}${path.resolve(source)}`);
       await this.writeJson(this.trustFile, [...list].sort());
     });
   }
@@ -94,7 +108,10 @@ export class DeckCache {
   // path each trusted copy came from counts as approved.
   async migrateTrust(): Promise<void> {
     if (this.readTrusted() !== null) return;
-    const sources = (await this.list()).filter((m) => m.trusted && m.source).map((m) => path.resolve(m.source));
+    // A trusted build or export stays a static approval (see isTrustedSource).
+    const sources = (await this.list())
+      .filter((m) => m.trusted && m.source)
+      .map((m) => `${isStatic(m) ? 'static:' : ''}${path.resolve(m.source)}`);
     await this.serial('trust', () => this.writeJson(this.trustFile, [...new Set(sources)].sort()));
   }
 
@@ -160,7 +177,7 @@ export class DeckCache {
 
   isReady(id: string): boolean {
     const meta = this.readMeta(id);
-    return Boolean(meta?.prepared) && existsSync(this.workspaceDir(id));
+    return Boolean(meta?.prepared || isStatic(meta)) && existsSync(this.workspaceDir(id));
   }
 
   // Zips map to a deck id by the zip's own hash, so reopening one skips unpacking.

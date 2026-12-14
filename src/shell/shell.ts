@@ -9,7 +9,7 @@ type ShellState = {
   step: string;
   error: string | null;
   notices: string[];
-  sourceChanged: 'folder' | 'zip' | null;
+  sourceChanged: 'folder' | 'zip' | 'html' | null;
   presentations: Presentation[];
   currentSlideId: string | null;
   show: 'idle' | 'starting' | 'running';
@@ -474,7 +474,7 @@ function renderToolbar(s: ShellState) {
         'div',
         { class: 'changed-bar', role: 'status' },
         icon(ICONS.refresh),
-        h('span', { class: 'changed-text' }, s.sourceChanged === 'zip' ? 'The zip file of this deck changed.' : 'The folder of this deck changed.'),
+        h('span', { class: 'changed-text' }, s.sourceChanged === 'zip' ? 'The zip file of this deck changed.' : s.sourceChanged === 'html' ? 'The file of this deck changed.' : 'The folder of this deck changed.'),
         h(
           'button',
           { class: 'btn btn-quiet strong', onclick: () => void window.osp.invoke('update-from-source') },

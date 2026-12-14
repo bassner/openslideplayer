@@ -3,11 +3,7 @@ import path from 'node:path';
 import { listPresentations, readPackageJson } from './detect';
 import { deckLanHosts } from './lan';
 import { planInstall } from './prepare';
-
-function prettyId(id: string): string {
-  const words = id.replace(/[-_]+/g, ' ').trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
+import { prettyId } from './static';
 
 function metaField(workspace: string, id: string, field: string): string | null {
   for (const file of ['index.tsx', 'index.jsx']) {
@@ -62,5 +58,15 @@ export function trustDetail(workspace: string, source: string, bundledCore: stri
     'OpenSlide decks are slides written as code. Part of that code runs on this Mac with your rights: it can read and change your files, start programs and use the internet. Open a deck only if you know and trust who made it.',
     lines.join('\n'),
     'OpenSlidePlayer asks once for each zip file or folder.',
+  ].join('\n\n');
+}
+
+// The trust question for a build or an HTML export: its slides run only
+// inside OpenSlidePlayer, like a web page; nothing runs on the Mac itself.
+export function staticTrustDetail(kind: 'build' | 'export', source: string): string {
+  return [
+    `${kind === 'build' ? 'This is a deck built with "open-slide build"' : 'This is a deck exported with open-slide\'s "Export HTML"'}. Its slides run inside OpenSlidePlayer like a web page: they can use the internet and open links in your browser. Nothing is installed and none of its code runs outside OpenSlidePlayer. Open it only if you know and trust who made it.`,
+    `File: ${path.basename(source)}`,
+    'OpenSlidePlayer asks once for each file or folder.',
   ].join('\n\n');
 }

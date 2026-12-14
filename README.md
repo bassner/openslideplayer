@@ -114,6 +114,17 @@ Keys the deck itself uses (for example **V** for a backup video) work from every
 
 When the show ends, the deck window shows the page you stopped on.
 
+## Builds and HTML exports
+
+OSP also opens decks that open-slide already turned into files. Open them like a deck: the folder, a zip of it, or the `.html` file.
+
+| What | How it plays |
+|---|---|
+| A build (`open-slide build`, the `dist` folder) | Like a deck, with the presenter view and notes. It shows open-slide's own sidebar, because OSP cannot change a compiled build. Nothing is installed. |
+| An HTML export (**Export as HTML**: an `.html` file, or a zip with the page and its `assets` folder) | Only the slides, with a **Note** in the toolbar: no presenter view, no notes, no overview or laser pointer, no interactive slides (an export holds fixed pages). Arrows, Space, Page Up/Down, Home, End, Return, Backspace, black and white screen and Esc work from every window. |
+
+A folder that holds a deck and its `dist` folder opens as the deck. A build must come from open-slide 2.0.0 to 2.6.0 and be made for the site root (the default). If you have the deck itself, open that: it is the only way to get everything.
+
 ## A workspace with several presentations
 
 An open-slide workspace can hold several presentations (`slides/<name>/`).

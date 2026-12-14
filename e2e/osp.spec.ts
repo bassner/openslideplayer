@@ -1,4 +1,5 @@
-import { cpSync, existsSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -342,6 +343,102 @@ test.describe.serial('decks', () => {
     });
     await waitFor(() => osp.ev(() => !!(globalThis as any).__osp.activeShow()), (v) => !v);
     expect(await osp.ev(() => (globalThis as any).__osp.sessions().length as number)).toBe(before);
+  });
+
+  test('a deck made with open-slide build: list, presenter view with notes, keys', async () => {
+    const { state } = await openDeck(osp, deck('static-build'));
+    expect(state.mode).toBe('ready');
+    expect(state.notices).toEqual([]);
+    expect(state.presentations).toEqual([{ id: 'talk', title: 'Talk' }]);
+    const dialogs = await osp.ev(() => (globalThis as any).__dialogs as string[]);
+    expect(dialogs.some((d) => d.includes('Do you trust this built slide deck?'))).toBe(true);
+    await expectText(osp, CONTENT, 'Static one');
+    await shot(osp, CONTENT, 'static-build-deck');
+    expect(await play(osp)).toBe(true);
+    await expectText(osp, PRES, 'Static note one');
+    await shot(osp, PRES, 'static-build-presenter');
+    await key(osp, 'deck', 'Right');
+    expect((await waitFor(() => showInfo(osp), (i) => i.index === 1)).index).toBe(1);
+    await expectText(osp, PRES, 'Static note two');
+    await key(osp, 'presenter', '3');
+    await key(osp, 'presenter', 'Return');
+    expect((await waitFor(() => showInfo(osp), (i) => i.index === 2)).index).toBe(2);
+    const photo = () => evalIn<number>(osp, AUD, `document.querySelector('[data-testid="photo"]')?.naturalWidth ?? 0`);
+    expect(await waitFor(photo, (w) => w > 0)).toBeGreaterThan(0);
+    await endShow(osp);
+  });
+
+  test('a deck folder that also holds its build opens as a deck; its HTML export opens as zip and as a file', async () => {
+    const { state } = await openDeck(osp, deck('static-src'));
+    expect(state.mode).toBe('ready');
+    expect(await osp.ev(() => (globalThis as any).__osp.sessions().at(-1).staticDeck)).toBeNull();
+
+    // open-slide's own Download → Export as HTML, saved to a temp folder.
+    const downloads = mkdtempSync(path.join(tmpdir(), 'osp-export-'));
+    await osp.ev((_e, dir: string) => {
+      const g = globalThis as any;
+      g.__downloads = [];
+      g.__osp.sessions().at(-1).content.webContents.session.on('will-download', (_ev: unknown, item: Electron.DownloadItem) => {
+        item.setSavePath(`${dir}/${item.getFilename()}`);
+        item.once('done', (_d, st) => g.__downloads.push({ file: item.getFilename(), state: st }));
+      });
+    }, downloads);
+    await expectText(osp, CONTENT, 'Static one');
+    const click = async (js: string) => {
+      const at = await evalIn<{ x: number; y: number }>(
+        osp,
+        CONTENT,
+        `(() => { const e = ${js}; const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`,
+      );
+      await osp.ev((_e, p: { x: number; y: number }) => {
+        const wc = (globalThis as any).__osp.sessions().at(-1).content.webContents;
+        wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      }, at);
+    };
+    await click(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Download')`);
+    await waitFor(() => evalIn<number>(osp, CONTENT, `document.querySelectorAll('[role=menuitem]').length`), (n) => n > 0);
+    await click(`[...document.querySelectorAll('[role=menuitem]')].find((m) => /HTML/.test(m.textContent))`);
+    const done = await waitFor(() => osp.ev(() => (globalThis as any).__downloads as { file: string; state: string }[]), (d) => d.length > 0, 30_000);
+    expect(done[0]).toEqual({ file: 'talk.zip', state: 'completed' });
+    const exportZip = path.join(downloads, 'talk.zip');
+
+    // The zip: the page and its assets folder.
+    const opened = await openDeck(osp, exportZip);
+    expect(opened.state.mode).toBe('ready');
+    expect(opened.state.notices[0]).toContain('HTML export');
+    expect(opened.state.presentations).toEqual([{ id: 'export', title: 'talk' }]);
+    await expectText(osp, CONTENT, 'Static one');
+    await shot(osp, SHELL, 'export-toolbar');
+    await evalIn(osp, CONTENT, `dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })); 1`);
+    expect(await play(osp)).toBe(true);
+    const page = () => evalIn<string>(osp, AUD, `document.getElementById('os-cur').textContent`);
+    // Starts on the deck window's page, and every window drives it the same.
+    expect(await waitFor(page, (p) => p === '2')).toBe('2');
+    await key(osp, 'deck', 'Right'); // reveals the step on page 2
+    await key(osp, 'audience', 'Return');
+    expect(await waitFor(page, (p) => p === '3')).toBe('3');
+    const photo = () => evalIn<number>(osp, AUD, `document.querySelector('.os-page:not([hidden]) img')?.naturalWidth ?? 0`);
+    expect(await waitFor(photo, (w) => w > 0)).toBeGreaterThan(0);
+    await key(osp, 'deck', '.');
+    await waitFor(() => osp.ev(() => (globalThis as any).__osp.activeShow().cover as string | null), (c) => c === 'black');
+    await shot(osp, AUD, 'export-black');
+    await key(osp, 'deck', 'Escape');
+    await waitFor(() => osp.ev(() => (globalThis as any).__osp.activeShow().cover as string | null), (c) => c === null);
+    expect(await osp.ev(() => !!(globalThis as any).__osp.activeShow())).toBe(true);
+    await key(osp, 'deck', 'Escape');
+    await waitFor(() => osp.ev(() => !!(globalThis as any).__osp.activeShow()), (v) => !v);
+    // The deck window is on the page the show ended on.
+    expect(await waitFor(() => evalIn<string>(osp, CONTENT, `document.getElementById('os-cur').textContent`), (p) => p === '3')).toBe('3');
+
+    // The page alone, as an .html file.
+    const single = path.join(downloads, 'single', 'talk.html');
+    mkdirSync(path.dirname(single), { recursive: true });
+    writeFileSync(single, execFileSync('unzip', ['-p', exportZip, 'talk.html']));
+    const alone = await openDeck(osp, single);
+    expect(alone.state.mode).toBe('ready');
+    expect(alone.state.notices[0]).toContain('HTML export');
+    await expectText(osp, CONTENT, 'Static one');
   });
 
   test('zip with node_modules from another machine, caches and a foreign lockfile', async () => {

@@ -11,7 +11,7 @@ import { isJunkName, isJunkPath, ROOT_CACHE_DIRS } from './junk';
 // then reported at once. Returns a function that stops watching.
 export function watchSource(
   source: string,
-  kind: 'zip' | 'folder',
+  kind: 'zip' | 'folder' | 'html',
   changed: () => void,
   { baseline, quietMs = 800 }: { baseline?: string; quietMs?: number } = {},
 ): () => void {
@@ -38,7 +38,7 @@ export function watchSource(
             if (file && !countsForFolder(String(file))) return;
             later();
           })
-        : // Zip tools often replace the file, so watch its folder. macOS does
+        : // Zip tools (and editors saving an .html) often replace the file, so watch its folder. macOS does
           // not always name the file in the event: only events after which the
           // zip itself differs restart the wait (a busy Downloads folder would
           // otherwise keep postponing it).
@@ -64,8 +64,8 @@ export function watchSource(
 
 // What the original looks like now: every counted file of a folder, or the
 // zip itself, with size and modification time. 'gone' when it is not there.
-export function sourceSignature(source: string, kind: 'zip' | 'folder'): string {
-  if (kind === 'zip') return signature(source);
+export function sourceSignature(source: string, kind: 'zip' | 'folder' | 'html'): string {
+  if (kind !== 'folder') return signature(source);
   try {
     statSync(source);
   } catch {

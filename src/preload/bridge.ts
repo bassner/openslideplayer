@@ -121,7 +121,7 @@ ipcRenderer.on('osp:command', (_e, cmd: unknown) => {
   channel?.postMessage(cmd);
 });
 
-// A .zip or folder dropped on the deck page opens as a deck in OSP. Other
+// A .zip, folder or exported .html dropped on the deck page opens as a deck in OSP. Other
 // drops (images for open-slide's asset manager) stay with the page.
 // The page only gets a drop event where dragover was cancelled, so file drags
 // are accepted everywhere; the drop handler below still filters.
@@ -143,7 +143,7 @@ document.addEventListener(
       if (item.kind !== 'file') continue;
       const file = item.getAsFile();
       const isDir = item.webkitGetAsEntry()?.isDirectory === true;
-      if (!file || !(isDir || /\.zip$/i.test(file.name))) continue;
+      if (!file || !(isDir || /\.(zip|html?)$/i.test(file.name))) continue;
       const p = webUtils.getPathForFile(file);
       if (p) paths.push(p);
     }

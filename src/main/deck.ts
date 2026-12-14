@@ -3,11 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BaseWindow, clipboard, dialog, Menu, screen, WebContentsView } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState } from './bridge-hub';
-import { type DeckCache, type DeckMeta, hashFile, hashWorkspace, removeRootCaches } from './cache';
+import { type DeckCache, type DeckMeta, hashFile, hashWorkspace, isStatic, removeRootCaches } from './cache';
 import { patchCore } from './core-patch';
 import { resumeRoute } from './route';
 import { sourceSignature, watchSource } from './watch';
-import { coreSupport, newerMessage, unsupportedMessage } from './support';
+import { buildUnsupportedMessage, coreSupport, newerMessage, unsupportedMessage } from './support';
 import { displayChoice, presenterViewOn, setDisplayChoice, setPresenterViewOn } from './display-choice';
 import { choiceFor, computeLayout, type DisplayChoice, type DisplayInfo, displayMenuLabel, displayName } from './layout';
 import { findWorkspaces, listPresentations, workspaceName } from './detect';
@@ -16,9 +16,21 @@ import { askForLocalNetwork, deckLanHosts } from './lan';
 import { PrepareError, prepareWorkspace, type Runtime } from './prepare';
 import { applyContentPolicy, contentWebPreferences, deckSession } from './security';
 import { coreBinFor, DeckServer } from './server';
+import {
+  type BuildInfo,
+  EXPORT_ID,
+  EXPORT_NOTICE,
+  exportPageJs,
+  findStaticDecks,
+  prettyId,
+  readBuild,
+  StaticServer,
+  stepExportJs,
+  staticLabel,
+} from './static';
 import { startAction } from './keys';
 import { Show } from './show';
-import { presentationTitle, trustDetail } from './trust';
+import { presentationTitle, staticTrustDetail, trustDetail } from './trust';
 import { focus, homeWorkArea, reveal, showDisplays } from './test-env';
 
 const TOOLBAR_HEIGHT = 52;
@@ -36,7 +48,7 @@ export type ShellState = {
   error: string | null;
   notices: string[];
   // The folder or zip the deck came from changed since it was opened.
-  sourceChanged: 'folder' | 'zip' | null;
+  sourceChanged: 'folder' | 'zip' | 'html' | null;
   presentations: Presentation[];
   currentSlideId: string | null;
   show: 'idle' | 'starting' | 'running';
@@ -77,7 +89,9 @@ export class DeckSession {
   readonly window: BaseWindow;
   private shell: WebContentsView;
   private content: WebContentsView | null = null;
-  private server: DeckServer | null = null;
+  private server: DeckServer | StaticServer | null = null;
+  // A build or an HTML export (static.ts), else null.
+  private staticDeck: { kind: 'build' | 'export'; build: BuildInfo | null } | null = null;
   private deckId: string | null = null;
   private workspace: string | null = null;
   private origin = '';
@@ -121,7 +135,7 @@ export class DeckSession {
   };
   private stopWatching: (() => void) | null = null;
   // A change seen during a show: offered when the show ends.
-  private changedDuringShow: 'folder' | 'zip' | null = null;
+  private changedDuringShow: 'folder' | 'zip' | 'html' | null = null;
   // Kept across Update, so the new copy opens on the same page.
   private carryPath: string | null = null;
 
@@ -393,7 +407,9 @@ export class DeckSession {
   // Unpacks or copies the input, finds the workspace, and returns its deck id.
   private async intake(input: string, live: () => boolean): Promise<string | null> {
     const { cache } = this.ctx;
-    const baseName = path.basename(input).replace(/\.zip$/i, '');
+    const fileName = path.basename(input).replace(/\.(zip|html?)$/i, '');
+    // A build folder is usually called dist: its deck folder names it better.
+    const baseName = /^(dist|build|out)$/i.test(fileName) ? path.basename(path.dirname(input)) || fileName : fileName;
     this.set({ title: baseName });
     this.log(`Opening ${input}\n`);
     const kind = await inputKind(input);
@@ -419,36 +435,54 @@ export class DeckSession {
       if (kind === 'zip') {
         this.step('Unpacking…');
         await extractZip(input, staging);
+      } else if (kind === 'html') {
+        // Only the file itself: never the folder it sits in.
+        this.step('Copying the file…');
+        await fs.copyFile(input, path.join(staging, path.basename(input)));
       } else {
         this.step('Copying the deck…');
         await copyFolder(input, staging);
       }
       this.step('Looking for the deck…');
+      // A real deck wins: a deck folder that also holds its build opens as a deck.
       const roots = findWorkspaces(staging);
-      if (roots.length === 0) {
+      const statics = roots.length === 0 ? findStaticDecks(staging) : [];
+      const found = roots.length > 0 ? roots.map((r) => path.relative(staging, r) || baseName) : statics.map((d) => staticLabel(d, staging));
+      if (found.length === 0) {
         throw new IntakeError(
-          'No open-slide deck found. A deck has a package.json that uses @open-slide/core, or a slides folder.',
+          'No open-slide deck found. A deck has a package.json that uses @open-slide/core, or a slides folder. OpenSlidePlayer also opens what "open-slide build" makes and pages from open-slide\'s "Export HTML".',
         );
       }
-      let root = roots[0] as string;
-      if (roots.length > 1) {
-        const labels = roots.map((r) => path.relative(staging, r) || baseName);
+      let pick = 0;
+      if (found.length > 1) {
         const { response } = await dialog.showMessageBox(this.window, {
           type: 'question',
           message: 'This contains more than one deck.',
           detail: 'Which one do you want to open?',
-          buttons: [...labels.slice(0, 8), 'Cancel'],
-          cancelId: Math.min(labels.length, 8),
+          buttons: [...found.slice(0, 8), 'Cancel'],
+          cancelId: Math.min(found.length, 8),
         });
-        if (response >= Math.min(labels.length, 8)) {
+        if (response >= Math.min(found.length, 8)) {
           this.window.close();
           return null;
         }
-        root = roots[response] as string;
+        pick = response;
       }
       if (!live()) return null;
-      if (root !== staging) this.log(`Deck found in ${path.relative(staging, root)}\n`);
-      await removeRootCaches(root);
+      const chosen = statics[pick];
+      let root = chosen ? chosen.dir : (roots[pick] as string);
+      if (chosen?.kind === 'export') {
+        // An export is its page and its assets folder, nothing else next to it.
+        const only = path.join(staging, '.osp-export');
+        await fs.mkdir(only);
+        await fs.copyFile(path.join(chosen.dir, chosen.entry), path.join(only, chosen.entry));
+        const assets = path.join(chosen.dir, 'assets');
+        if (existsSync(assets)) await fs.cp(assets, path.join(only, 'assets'), { recursive: true });
+        root = only;
+      }
+      if (root !== staging && !chosen) this.log(`Deck found in ${path.relative(staging, root)}\n`);
+      if (chosen) this.log(`${chosen.kind === 'build' ? 'open-slide build' : 'HTML export'} found: ${found[pick]}\n`);
+      if (!chosen) await removeRootCaches(root);
       this.step('Checking for changes…');
       const id = await hashWorkspace(root);
       if (!live()) return null;
@@ -463,14 +497,15 @@ export class DeckSession {
       // Superseded or closed while waiting: the claim may already be released.
       if (!live()) return null;
       // A zip with several decks keeps asking which one, so only single-deck zips get the shortcut.
-      if (zipKey && roots.length === 1) await cache.setAlias(zipKey, id);
+      if (zipKey && found.length === 1) await cache.setAlias(zipKey, id);
       if (!live()) return null;
       if (!cache.isReady(id)) {
         await cache.adopt(root, id);
-        const name = workspaceName(cache.workspaceDir(id), baseName);
+        const name = chosen ? baseName : workspaceName(cache.workspaceDir(id), baseName);
         const old = cache.readMeta(id);
         await cache.writeMeta({
           id,
+          ...(chosen ? { kind: chosen.kind, entry: chosen.entry } : {}),
           name,
           source: input,
           createdAt: old?.createdAt ?? Date.now(),
@@ -497,6 +532,8 @@ export class DeckSession {
     this.set({ title: meta.name });
     const workspace = cache.workspaceDir(id);
     this.workspace = workspace;
+    this.staticDeck = null;
+    if (isStatic(meta)) return this.startStatic(id, meta, live);
 
     // Trust belongs to the zip file or folder the person approved: a changed
     // or reopened original from that path is never asked about again.
@@ -612,13 +649,37 @@ export class DeckSession {
     if (meta.port !== server.port) await cache.updateMeta(id, { port: server.port });
 
     const presentations = listPresentations(workspace).map((p) => ({ id: p, title: presentationTitle(workspace, p) }));
+    await this.openPage(id, meta, url, presentations, notices, true, live);
+  }
+
+  // Loads the deck page on the start route and shows it: the page it was
+  // left on, else the only presentation, else the deck's overview.
+  private async openPage(
+    id: string,
+    meta: DeckMeta,
+    url: string,
+    presentations: Presentation[],
+    notices: string[],
+    hasOverview: boolean,
+    live: () => boolean,
+  ) {
     this.ensureContent(id);
     const only = presentations.length === 1 ? presentations[0] : undefined;
     const lastPath = resumeRoute(this.carryPath ?? meta.lastPath);
     this.carryPath = null;
     const lastSlide = lastPath ? /^\/s\/([^/?]+)/.exec(lastPath)?.[1] : undefined;
     const resumable = lastSlide && presentations.some((p) => encodeURIComponent(p.id) === lastSlide);
-    const start = resumable ? (lastPath as string) : only ? `/s/${encodeURIComponent(only.id)}` : '/';
+    const first = presentations[0];
+    const start =
+      this.staticDeck?.kind === 'export'
+        ? '/'
+        : resumable
+          ? (lastPath as string)
+          : only
+            ? `/s/${encodeURIComponent(only.id)}`
+            : !hasOverview && first
+              ? `/s/${encodeURIComponent(first.id)}`
+              : '/';
     this.step('Loading the deck…');
     try {
       await this.content?.webContents.loadURL(`${url}${start}`);
@@ -629,11 +690,91 @@ export class DeckSession {
       }
     }
     if (!live()) return;
+    const exportPage = this.carryExportPage;
+    this.carryExportPage = null;
+    if (exportPage && this.staticDeck?.kind === 'export') {
+      await this.content?.webContents.executeJavaScript(stepExportJs(exportPage), true).catch(() => {});
+    }
     this.set({ mode: 'ready', notices, presentations, step: '' });
     this.content?.webContents.focus();
     // The path this window opened: a byte-identical zip elsewhere shares the cached copy and its saved source.
     this.source = this.lastInput?.kind === 'path' ? this.lastInput.path : meta.source;
     this.watchSource(this.source);
+  }
+
+  // A build or an HTML export: no install and no open-slide server. OSP
+  // serves the files itself.
+  private async startStatic(id: string, meta: DeckMeta, live: () => boolean) {
+    const { cache } = this.ctx;
+    const rt = this.ctx.runtime();
+    const kind = meta.kind === 'export' ? 'export' : 'build';
+    const workspace = cache.workspaceDir(id);
+    // Its own trust: approving a build or export never counts for a deck
+    // (whose code runs on this Mac) at the same path.
+    const opened = this.lastInput?.kind === 'path' ? this.lastInput.path : meta.source;
+    if (!meta.trusted && cache.isTrustedSource(opened, 'static')) {
+      meta = (await cache.updateMeta(id, { trusted: true })) as DeckMeta;
+      this.log('Trusted before: same file or folder.\n');
+    }
+    if (!meta.trusted) {
+      const { response } = await dialog.showMessageBox(this.window, {
+        type: 'warning',
+        message: kind === 'build' ? 'Do you trust this built slide deck?' : 'Do you trust this exported slide deck?',
+        detail: staticTrustDetail(kind, meta.source),
+        buttons: ['Open Deck', 'Cancel'],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (!live()) return;
+      if (response !== 0) {
+        this.window.close();
+        return;
+      }
+      meta = (await cache.updateMeta(id, { trusted: true })) as DeckMeta;
+      await cache.trustSource(opened, 'static');
+    }
+    await cache.updateMeta(id, { lastOpened: Date.now() });
+
+    const notices: string[] = [];
+    let presentations: Presentation[];
+    let hasOverview = true;
+    if (kind === 'build') {
+      const build = readBuild(workspace);
+      if (build.base !== '/') {
+        throw new PrepareError(
+          `This build was made for the web address ${build.base} (the "base" setting). OpenSlidePlayer opens builds made for the site root, which is what "open-slide build" makes by default.`,
+        );
+      }
+      const support = build.version ? coreSupport(build.version, rt.coreVersion) : 'unsupported';
+      if (support === 'unsupported') throw new PrepareError(buildUnsupportedMessage(build.version, rt.coreVersion));
+      if (support === 'newer') notices.push(newerMessage(build.version as string, rt.coreVersion));
+      if (!build.showSlideUi) {
+        notices.push(
+          'This build hides open-slide\'s slide controls (the "showSlideUi" setting), so it has no presenter view. OpenSlidePlayer shows it, but cannot play it. Open the deck itself to present it.',
+        );
+      }
+      this.log(`open-slide ${build.version}, ${build.slideIds.length} presentation(s): ${build.slideIds.join(', ')}\n`);
+      presentations = build.slideIds.map((p) => ({ id: p, title: prettyId(p) }));
+      hasOverview = build.showSlideBrowser;
+      this.staticDeck = { kind, build };
+    } else {
+      notices.push(EXPORT_NOTICE);
+      presentations = [{ id: EXPORT_ID, title: meta.name }];
+      this.staticDeck = { kind, build: null };
+    }
+    for (const n of notices) this.log(`${n}\n`);
+
+    this.step('Starting…');
+    const server = new StaticServer({ root: workspace, kind, entry: meta.entry ?? 'index.html', preferredPort: meta.port });
+    this.server = server;
+    const url = await server.start();
+    if (!live()) {
+      await server.stop();
+      return;
+    }
+    this.origin = url;
+    if (meta.port !== server.port) await cache.updateMeta(id, { port: server.port });
+    await this.openPage(id, meta, url, presentations, notices, hasOverview, live);
   }
 
   // --- the original changed ----------------------------------------------
@@ -649,7 +790,7 @@ export class DeckSession {
       .catch(() => {});
   }
 
-  private sourceChanged(kind: 'folder' | 'zip') {
+  private sourceChanged(kind: 'folder' | 'zip' | 'html') {
     if (this.closed || this.state.mode !== 'ready') return;
     // The original was moved away or deleted: nothing to update from.
     if (!this.source || !existsSync(this.source)) return;
@@ -659,13 +800,19 @@ export class DeckSession {
   }
 
   // Update: opens the original again in this window, on the same page.
-  updateFromSource() {
+  async updateFromSource() {
     if (this.state.show !== 'idle' || this.ctx.activeShow()) return;
     const source = this.source;
     if (!source) return;
     this.carryPath = this.route.path !== '/' ? this.route.path : null;
+    // An export's page is not in its address: carry its page counter.
+    if (this.staticDeck?.kind === 'export') {
+      this.carryExportPage = await this.content?.webContents.executeJavaScript(exportPageJs, true).catch(() => null) ?? null;
+    }
     this.openPath(source);
   }
+
+  private carryExportPage: number | null = null;
 
   // After any show ended (also another window's): offer a change seen during it.
   offerPendingChange() {
@@ -859,6 +1006,11 @@ export class DeckSession {
 
   async play(slideId?: string, index?: number, anchor?: { x: number; y: number }, fromHandOff = false, inWindow = false) {
     if (this.state.mode !== 'ready' || !this.deckId || !this.content) return;
+    if (this.staticDeck?.build && !this.staticDeck.build.showSlideUi) {
+      this.set({ showError: 'This build hides open-slide\'s slide controls, so it cannot be played. Open the deck itself to present it.' });
+      return;
+    }
+    const exported = this.staticDeck?.kind === 'export';
     const existing = this.ctx.activeShow();
     if (existing || this.state.show === 'starting') return;
     // open-slide's own Player is still leaving the deck page; the hand-off
@@ -873,6 +1025,10 @@ export class DeckSession {
     if (index === undefined && this.route.slideId === id) {
       const p = Number(new URL(this.route.path, 'http://x').searchParams.get('p') ?? '1');
       if (Number.isFinite(p) && p >= 1) startIndex = p - 1;
+    }
+    // An export has no page in its address: its page counter tells.
+    if (index === undefined && exported) {
+      startIndex = await this.content.webContents.executeJavaScript(exportPageJs, true).catch(() => 0);
     }
     this.set({ show: 'starting', showError: null });
     await this.settle();
@@ -903,6 +1059,7 @@ export class DeckSession {
       id,
       startIndex,
       inWindow,
+      exported ? 'export' : 'player',
     );
     this.lastWindowed = inWindow;
     this.ctx.setActiveShow(show);
@@ -942,6 +1099,10 @@ export class DeckSession {
     this.focus();
     this.content.webContents.focus();
     if (!last) return;
+    if (this.staticDeck?.kind === 'export') {
+      void this.content.webContents.executeJavaScript(stepExportJs(last.index), true).catch(() => {});
+      return;
+    }
     // Return the deck window to where the talk ended, without a reload:
     // react-router follows a popstate.
     const target = `/s/${encodeURIComponent(last.slideId)}?p=${last.index + 1}`;

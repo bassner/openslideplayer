@@ -113,6 +113,14 @@
             ]
           },
           {
+            "CFBundleTypeName": "HTML Export",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "public.html"
+            ]
+          },
+          {
             "CFBundleTypeName": "Folder",
             "CFBundleTypeRole": "Viewer",
             "LSHandlerRank": "Alternate",
