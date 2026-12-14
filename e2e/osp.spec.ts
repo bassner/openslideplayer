@@ -302,6 +302,48 @@ test.describe.serial('decks', () => {
     await osp.ev(() => (globalThis as any).__osp.sessions().at(-1).displayMenu());
   });
 
+  test('every window reacts the same: page numbers, Esc, ⌘W', async () => {
+    expect(await play(osp)).toBe(true);
+    // A page number + Return jumps there, whichever window has the focus.
+    for (const [role, page] of [
+      ['audience', 3],
+      ['presenter', 5],
+      ['deck', 12],
+      ['presenter', 1],
+    ] as const) {
+      for (const digit of String(page)) await key(osp, role, digit);
+      await key(osp, role, 'Return');
+      const info = await waitFor(() => showInfo(osp), (i) => i.index === page - 1);
+      expect(info.index).toBe(page - 1);
+    }
+    // With the overview (O) open in the slides window, every key from the other windows goes to it,
+    // OSP's own too: "." does not black out the slides behind it, Esc closes it.
+    const overlay = () => osp.ev(() => (globalThis as any).__osp.activeShow().typing.audience as boolean);
+    await key(osp, 'presenter', 'O');
+    expect(await waitFor(overlay, (v) => v)).toBe(true);
+    await key(osp, 'presenter', '.');
+    await key(osp, 'deck', 'Escape');
+    expect(await waitFor(overlay, (v) => !v)).toBe(false);
+    await sleep(300);
+    expect((await showInfo(osp)).blackout).toBeNull();
+    expect((await showInfo(osp)).running).toBe(true);
+    // Esc from the deck window first lifts a black screen, as in the slides window.
+    await key(osp, 'deck', '.');
+    await waitFor(() => showInfo(osp), (i) => i.blackout === 'black');
+    await key(osp, 'deck', 'Escape');
+    const lifted = await waitFor(() => showInfo(osp), (i) => i.blackout === null);
+    expect(lifted.running).toBe(true);
+    // ⌘W (File → End Show during a show) ends it and keeps the deck window open.
+    const before = await osp.ev(() => (globalThis as any).__osp.sessions().length as number);
+    await osp.ev(({ Menu }) => {
+      const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined =>
+        items.map((i) => (i.label === 'End Show' && i.accelerator === 'CmdOrCtrl+W' ? i : i.submenu ? find(i.submenu.items) : undefined)).find(Boolean);
+      find(Menu.getApplicationMenu()?.items ?? [])?.click();
+    });
+    await waitFor(() => osp.ev(() => !!(globalThis as any).__osp.activeShow()), (v) => !v);
+    expect(await osp.ev(() => (globalThis as any).__osp.sessions().length as number)).toBe(before);
+  });
+
   test('zip with node_modules from another machine, caches and a foreign lockfile', async () => {
     const { state, ms } = await openDeck(osp, zip('foreign-node-modules.zip'));
     test.info().annotations.push({ type: 'open-ms', description: String(ms) });

@@ -339,7 +339,11 @@ function refreshMenu() {
         { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => void showOpenDialog() },
         { label: 'Show Welcome Window', accelerator: 'Shift+CmdOrCtrl+1', click: () => showWelcome() },
         { type: 'separator' },
-        { role: 'close' },
+        // During a show ⌘W ends it, whichever window is in front (the
+        // presenter cannot see which one has focus).
+        showRunning
+          ? { label: 'End Show', accelerator: 'CmdOrCtrl+W', click: () => activeShow?.end() }
+          : { role: 'close' },
         { type: 'separator' },
         { label: 'Show Prepared Decks in Finder', click: () => void shell.openPath(cache.decksDir) },
         { label: 'Delete Prepared Decks…', click: () => void clearCache() },

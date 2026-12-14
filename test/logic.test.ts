@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { type KeyInput, showAction, startAction } from '../src/main/keys';
+import { inputKeyCode, type KeyInput, showAction, startAction } from '../src/main/keys';
 import { isLanIPv4, lanHosts } from '../src/main/lan';
 import { parseState } from '../src/main/bridge-hub';
 import { centeredWindow, choiceFor, computeLayout, type DisplayInfo, displayMenuLabel, displayRef, findDisplay } from '../src/main/layout';
@@ -316,38 +316,39 @@ describe('keys', () => {
     expect(showAction('audience', k('Enter'), true)).toBe('pass');
     expect(showAction('audience', k('Backspace'), true)).toBe('pass');
   });
-  it('handles swap, presenter and escape from every window', () => {
+  it('handles swap, presenter, black and white in every window', () => {
     for (const role of ['audience', 'presenter', 'deck'] as const) {
       expect(showAction(role, k('x'))).toBe('swap');
       expect(showAction(role, k('X'))).toBe('swap');
       expect(showAction(role, k('p'))).toBe('toggle-presenter');
+      expect(showAction(role, k('.'))).toBe('black');
+      expect(showAction(role, k(','))).toBe('white');
+      expect(showAction(role, k('F5'))).toBe('swallow');
     }
-    expect(showAction('presenter', k('Escape'))).toBe('escape');
-    expect(showAction('deck', k('Escape'))).toBe('escape');
-    expect(showAction('presenter', k('Home'))).toBe('first');
-    expect(showAction('presenter', k('End'))).toBe('last');
   });
-  it('drives the show from the deck window; letters go to the audience instead of the editor', () => {
-    expect(showAction('deck', k('PageDown'))).toBe('next');
-    expect(showAction('deck', k('Backspace'))).toBe('prev');
-    expect(showAction('deck', k('b'))).toBe('black');
-    for (const key of ['a', 'd', 'v', 'V', 'o', 'f']) expect(showAction('deck', k(key))).toBe('forward');
-    for (const key of ['3', '/', 'Tab', 'F1']) expect(showAction('deck', k(key))).toBe('swallow');
+  it('sends every other key from the presenter view and the deck window to the audience window', () => {
+    // There it runs as if pressed there: page numbers + Return, Esc, arrows, Home/End, B/W, deck keys like V.
+    for (const role of ['presenter', 'deck'] as const) {
+      for (const key of ['3', 'Enter', 'Backspace', 'Escape', 'ArrowRight', ' ', 'PageDown', 'Home', 'End', 'b', 'w', 'o', 'v', 'V', 'Tab'])
+        expect(showAction(role, k(key))).toBe('forward');
+      // Holding a key repeats it there too (the repeat flag goes along).
+      expect(showAction(role, k('ArrowRight', { isAutoRepeat: true }))).toBe('forward');
+      // Their key-ups stay out of the page: the forwarded press brings its own.
+      expect(showAction(role, k('ArrowRight', { type: 'keyUp' }))).toBe('swallow');
+    }
+    expect(showAction('audience', k('v'))).toBe('pass');
   });
   it('blocks the open-slide editor keys in every window during a show', () => {
     for (const role of ['audience', 'presenter', 'deck'] as const)
       for (const key of ['c', 'C', 'e', 'E', 'i', 'I']) expect(showAction(role, k(key))).toBe('swallow');
   });
-  it('sends deck keys like V from the presenter window to the audience', () => {
-    expect(showAction('presenter', k('v'))).toBe('forward');
-    expect(showAction('presenter', k('v', { isAutoRepeat: true }))).toBe('swallow');
-    // Holding the key in the deck window is one press too.
-    expect(showAction('deck', k('v'))).toBe('forward');
-    expect(showAction('deck', k('v', { isAutoRepeat: true }))).toBe('swallow');
-    // The presenter page handles these itself.
-    for (const key of ['b', 'w', 'ArrowRight', ' ', '3']) expect(showAction('presenter', k(key))).toBe('pass');
-    // In the audience window the deck gets the key directly.
-    expect(showAction('audience', k('v'))).toBe('pass');
+  it('names keys the way sendInputEvent needs them', () => {
+    expect(inputKeyCode('Enter')).toBe('Return');
+    expect(inputKeyCode('ArrowRight')).toBe('Right');
+    expect(inputKeyCode(' ')).toBe('Space');
+    expect(inputKeyCode('Escape')).toBe('Escape');
+    expect(inputKeyCode('7')).toBe('7');
+    expect(inputKeyCode('V')).toBe('V');
   });
   it('leaves modifier shortcuts to the menu and ignores repeated toggles', () => {
     expect(showAction('deck', k('p', { meta: true, alt: true }))).toBe('pass');

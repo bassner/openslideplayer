@@ -104,12 +104,13 @@ The keys work no matter which OSP window is in front:
 | 1 2 3 … Return | Jump to that page |
 | O / L / H | Overview / laser pointer / help (open-slide) |
 | Esc | Lift a black screen, else end the show |
+| ⌘W | End the show |
 
 Presentation clickers work out of the box: they send the keys above (PageDown/PageUp, B or ., F5 and Esc for start/stop).
 
 During a show the slides window has a black background, keeps 16:9, hides the cursor after 2 seconds, and the display does not go to sleep. Only the slides window plays sound; the presenter view and the deck window stay silent.
 
-Keys the deck itself uses (for example **V** for a backup video) work from every window: OSP sends letter keys pressed in the presenter view or the deck window to the slides. During a show OSP holds back **C**, **E** and **I** (open-slide's editor keys), so a deck cannot use them as its own keys then.
+Keys the deck itself uses (for example **V** for a backup video) work from every window: OSP sends keys pressed in the presenter view or the deck window to the slides. During a show OSP holds back **C**, **E** and **I** (open-slide's editor keys), so a deck cannot use them as its own keys then.
 
 When the show ends, the deck window shows the page you stopped on.
 

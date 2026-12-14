@@ -11,13 +11,10 @@ export type KeyInput = {
 export type ShowAction =
   | 'next'
   | 'prev'
-  | 'first'
-  | 'last'
   | 'black'
   | 'white'
   | 'swap'
   | 'toggle-presenter'
-  | 'escape'
   | 'forward'
   | 'swallow'
   | 'pass';
@@ -28,32 +25,26 @@ export type WindowRole = 'audience' | 'presenter' | 'deck';
 // are keyboards. They send what PowerPoint and Keynote understand:
 //   next: PageDown, →, ↓, Space, Return      back: PageUp, ←, ↑, Backspace
 //   black: B or .      white: W or ,          start: F5 / Shift+F5      stop: Esc
-const NEXT = new Set(['ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter', 'MediaTrackNext']);
-const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'MediaTrackPrevious']);
 
 const EDITOR_KEYS = new Set(['c', 'e', 'i']);
-// Letters with a show meaning in some window (X swap, P presenter, B/W black and white).
-const SHOW_LETTERS = new Set(['x', 'p', 'b', 'w']);
 
 export function normalizeKey(key: string): string {
   return key.length === 1 ? key.toLowerCase() : key;
 }
 
-// Which keys OSP handles itself, per window, while a show runs. The audience
-// window runs open-slide's Player, which already handles arrows, Space,
-// PageUp/PageDown, Home/End, B/W, Esc and typed page numbers, so OSP only adds
-// what spans windows and the clicker keys the Player does not know. The
-// presenter page handles arrows, Space, PageUp/PageDown and B/W itself.
-// `digitPending`: a page number is being typed in the Player, so Return and
-// Backspace belong to that.
+// Which keys OSP handles itself while a show runs. A key must do the same in
+// every window, and the person presenting cannot see which window has focus.
+// So the presenter view and the deck window send every key on to the
+// audience window, where it runs exactly as if pressed there: open-slide's
+// Player handles arrows, Space, PageUp/PageDown, Home/End, B/W, Esc, O/L/H
+// and typed page numbers, the deck its own keys (like V for a backup video),
+// and OSP adds below what spans windows and the clicker keys the Player does
+// not know. `digitPending`: a page number is being typed in the Player, so
+// Return and Backspace belong to that.
 export function showAction(role: WindowRole, input: KeyInput, digitPending = false): ShowAction {
   if (input.meta || input.control || input.alt) return 'pass';
+  if (input.type !== 'keyDown') return role === 'audience' ? 'pass' : 'swallow';
   const key = normalizeKey(input.key);
-  // Decks can have keys of their own, like V for a backup video. They listen in
-  // the audience window, so plain letter keys pressed in the presenter or deck
-  // window are sent there (except the ones that drive the show or open-slide's editor).
-  const deckKey = /^[a-z]$/.test(key) && !SHOW_LETTERS.has(key) && !EDITOR_KEYS.has(key);
-  if (input.type !== 'keyDown') return 'pass';
   const toggle = (a: ShowAction): ShowAction => (input.isAutoRepeat ? 'swallow' : a);
 
   // A clicker's start/stop button sends F5 and Esc in turn; the show is already on.
@@ -67,34 +58,31 @@ export function showAction(role: WindowRole, input: KeyInput, digitPending = fal
   // (Its V only switches back to preview, so decks may use V.)
   if (EDITOR_KEYS.has(key)) return 'swallow';
 
-  if (role === 'audience') {
-    if (key === 'Enter') return digitPending ? 'pass' : 'next';
-    if (key === 'Backspace') return digitPending ? 'pass' : 'prev';
-    if (key === 'MediaTrackNext') return 'next';
-    if (key === 'MediaTrackPrevious') return 'prev';
-    // The Player uses Esc to close its overlays and blackout first, and leaves
-    // present mode on the last one; OSP ends the show when it sees that.
-    return 'pass';
-  }
+  if (role !== 'audience') return 'forward';
+  if (key === 'Enter') return digitPending ? 'pass' : 'next';
+  if (key === 'Backspace') return digitPending ? 'pass' : 'prev';
+  if (key === 'MediaTrackNext') return 'next';
+  if (key === 'MediaTrackPrevious') return 'prev';
+  // The Player uses Esc to close its overlays and blackout first, and leaves
+  // present mode on the last one; OSP ends the show when it sees that.
+  return 'pass';
+}
 
-  if (key === 'Escape') return toggle('escape');
-  if (key === 'Home') return 'first';
-  if (key === 'End') return 'last';
-  if (role === 'presenter') {
-    if (key === 'Enter' || key === 'MediaTrackNext') return 'next';
-    if (key === 'Backspace' || key === 'MediaTrackPrevious') return 'prev';
-    if (deckKey) return toggle('forward');
-    return 'pass';
-  }
+// The key name `webContents.sendInputEvent` needs for a DOM `KeyboardEvent.key`
+// (Electron uses accelerator names: `Return`, not `Enter`).
+const KEY_CODES: Record<string, string> = {
+  ArrowRight: 'Right',
+  ArrowLeft: 'Left',
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  ' ': 'Space',
+  Enter: 'Return',
+  MediaTrackNext: 'MediaNextTrack',
+  MediaTrackPrevious: 'MediaPreviousTrack',
+};
 
-  // Deck window: it is not presenting, so every key either drives the show
-  // or is dropped (no editor, comment or agent panel during a talk).
-  if (NEXT.has(key)) return 'next';
-  if (PREV.has(key)) return 'prev';
-  if (key === 'b') return toggle('black');
-  if (key === 'w') return toggle('white');
-  if (deckKey) return toggle('forward');
-  return 'swallow';
+export function inputKeyCode(key: string): string {
+  return KEY_CODES[key] ?? key;
 }
 
 // Keys that start a show from the deck window (no show running). F5 starts

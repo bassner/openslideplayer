@@ -1,6 +1,6 @@
 import { type BaseWindow, BrowserWindow, powerSaveBlocker, screen, type Session, type WebContents } from 'electron';
 import { type BridgeMsg, onBridge, type PresenterState, sendCommand } from './bridge-hub';
-import { type KeyInput, showAction, type WindowRole } from './keys';
+import { inputKeyCode, type KeyInput, showAction, type WindowRole } from './keys';
 import { displayChoice, presenterViewOn } from './display-choice';
 import { centeredWindow, computeLayout } from './layout';
 import { applyContentPolicy, contentWebPreferences } from './security';
@@ -268,20 +268,22 @@ export class Show {
   private onKey(role: WindowRole, event: Electron.Event, input: Electron.Input) {
     if (this.phase !== 'running') return;
     if (role !== 'deck' && this.typing[role]) return;
+    // An overview, help or text field is open in the audience window: there
+    // it gets every key, OSP's own included, so the other windows send it all.
+    if (role !== 'audience' && this.typing.audience && !input.meta && !input.control && !input.alt) {
+      event.preventDefault();
+      if (input.type === 'keyDown') this.forwardKey(input);
+      return;
+    }
     const pending = role === 'audience' ? this.digitPending(input) : false;
     const action = showAction(role, input as KeyInput, pending);
     if (action === 'pass') return;
     event.preventDefault();
-    const last = Math.max(0, (this.state?.pageCount ?? 1) - 1);
     switch (action) {
       case 'next':
         return this.command({ type: 'next' });
       case 'prev':
         return this.command({ type: 'prev' });
-      case 'first':
-        return this.command({ type: 'goto', index: 0 });
-      case 'last':
-        return this.command({ type: 'goto', index: last });
       case 'black':
         return this.command({ type: 'toggle-blackout', mode: 'black' });
       case 'white':
@@ -292,24 +294,27 @@ export class Show {
         return this.togglePresenter();
       case 'forward':
         return this.forwardKey(input);
-      case 'escape':
-        // Like the Player: Esc first lifts a blackout, then ends the show.
-        if (this.state?.blackout) return this.command({ type: 'toggle-blackout', mode: this.state.blackout });
-        return this.end();
       default:
         return;
     }
   }
 
-  // Replays a key in the audience window, where the deck's own key handlers run.
+  // Replays a key from the presenter view or the deck window in the audience
+  // window. It passes through onKey('audience') there like a key pressed in
+  // that window, so every window reacts the same.
+  // An open overview, help or text field there gets the key, as it would there.
   private forwardKey(input: Electron.Input) {
     const wc = this.audience.webContents;
     if (wc.isDestroyed()) return;
-    if (this.typing.audience) return;
-    const modifiers: 'shift'[] = input.shift ? ['shift'] : [];
-    wc.sendInputEvent({ type: 'keyDown', keyCode: input.key, modifiers });
-    wc.sendInputEvent({ type: 'char', keyCode: input.key, modifiers });
-    wc.sendInputEvent({ type: 'keyUp', keyCode: input.key, modifiers });
+    const keyCode = inputKeyCode(input.key);
+    const modifiers: ('shift' | 'isautorepeat')[] = [];
+    // A digit or sign is already resolved by the keyboard layout (Shift+5 is
+    // "5" on a French keyboard); Electron would turn Shift+5 into "%".
+    if (input.shift && !(input.key.length === 1 && !/[a-z]/i.test(input.key))) modifiers.push('shift');
+    if (input.isAutoRepeat) modifiers.push('isautorepeat');
+    wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    if (input.key.length === 1) wc.sendInputEvent({ type: 'char', keyCode, modifiers });
+    wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
   }
 
   swap() {
